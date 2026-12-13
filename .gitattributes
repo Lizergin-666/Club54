@@ -1,0 +1,9 @@
+* text=auto
+*.cmd text eol=crlf
+*.cpp text eol=lf
+*.py text eol=lf
+*.exe binary
+*.bmp binary
+*.wav binary
+*.png binary
+*.zip binary

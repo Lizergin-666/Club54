@@ -1,0 +1,11 @@
+/club.dat
+/club.dat.tmp
+/check.txt
+/*.bmp
+!/plate.bmp
+*.o
+*.obj
+*.pdb
+__pycache__/
+.vs/
+build/
