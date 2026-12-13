@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <chrono>
 #include <map>
+#include <memory>
 #include <array>
 #include <fstream>
 #include <iostream>
@@ -67,7 +68,7 @@ GLuint shader(GLenum type,const char* src){
 GLuint program(const char* v,const char* f){
  GLuint p=CreateProgram();AttachShader(p,shader(GL_VERTEX_SHADER,v));AttachShader(p,shader(GL_FRAGMENT_SHADER,f));LinkProgram(p);GLint ok;GetProgramiv(p,GL_LINK_STATUS,&ok);if(!ok)throw string("Shader link error");return p;}
 GLuint floorP,modelP,vao,ib;
-struct Inst{V o,a,b,c,rgb;float kind;};
+struct Inst{V o,a,b,c,rgb;float kind;V fit{};};
 bool couture=true,showroom=false;
 int pickLook=10;float turn=0;
 constexpr int meshes=11;
@@ -135,6 +136,7 @@ float cone(vec3 p){
 void initShadow(){
  depthProgram=program(R"(#version 330
  layout(location=0)in vec3 pos;
+ layout(location=8)in vec3 rest;layout(location=9)in vec3 fit;
  layout(location=2)in vec3 o;layout(location=3)in vec3 a;
  layout(location=4)in vec3 b;layout(location=5)in vec3 c;
  uniform vec4 sun,origin;layout(location=6)in vec4 tint;
@@ -162,7 +164,7 @@ mat3x4 skinPose(vec3 q,float code){
  return m;
 }
  void main(){
- vec3 p=o+mat3(a,b,c)*pos;
+ vec3 p=o+mat3(a,b,c)*pos;p.z+=(rest.x>0.?fit.y:fit.x)*(1.-smoothstep(1900.,8600.,rest.y));
  if(tint.w<=-1000.)p=vec4(pos*.0001,1.)*skinPose(pos*.0001,tint.w);
  gl_Position=vec4((p.xy-origin.xy-p.z*sun.xy)/origin.z,-p.z/90.,1.-p.z/64.);
  })",R"(#version 330
@@ -231,7 +233,7 @@ void lampUniforms(GLuint p){Uniform1i(GetUniformLocation(p,"bones"),3);
 GLuint plate;
 bool quartet=true,metalFloor=true;
 int clip=1,detailed=0;
-struct Dancer{GLuint va;int nv,ni;vector<Inst> poses[236];V anchors[236][15];} dancers[4];
+struct Dancer{GLuint va;int nv,ni;vector<Inst> poses[236];V anchors[236][15];V shoes[236][2];} dancers[4];
 GLuint boneTex;vector<float> boneRows;
 void loadClub(){
  wchar_t file[MAX_PATH];GetModuleFileNameW(nullptr,file,MAX_PATH);
@@ -244,6 +246,16 @@ void loadClub(){
  if(d.nv<1||d.nv>32000||d.ni<1||d.ni>150000)throw string("Bad mesh");
  vector<unsigned short> ix(d.ni);read(ix.data(),ix.size()*2);
  vector<short> data(236*d.nv*10);read(data.data(),data.size()*2);read(d.anchors,sizeof(d.anchors));
+ // Average the lowest sole vertices per side in each baked animation.
+ for(int f=0;f<236;f++)for(int side=0;side<2;side++){
+ float bottom=1e3;V sum{};int count=0;
+ for(int pass=0;pass<2;pass++)for(int i=0;i<d.nv;i++){
+ auto pt=&data[(f*d.nv+i)*10];
+ if(pt[8]>2000||int(pt[7]>0)!=side)continue;
+ float z=pt[2]*.0001f;
+ if(!pass)bottom=min(bottom,z);
+ else if(z<bottom+.038f){sum+=V{pt[0]*.0001f,pt[1]*.0001f,0};count++;}}
+ V q=count?sum*(1.f/count):d.anchors[f][13+side];q.z=count?bottom:0;d.shoes[f][side]=q;}
  GenVertexArrays(1,&d.va);BindVertexArray(d.va);
  GLuint vb,eb;GenBuffers(1,&eb);BindBuffer(GL_ELEMENT_ARRAY_BUFFER,eb);
  BufferData(GL_ELEMENT_ARRAY_BUFFER,ix.size()*2,ix.data(),GL_STATIC_DRAW);
@@ -251,6 +263,7 @@ void loadClub(){
  for(int i:{0,1,7}){EnableVertexAttribArray(i);VertexAttribPointer(i,i==7?1:3,GL_SHORT,false,20,(void*)(size_t)(i==7?12:i*6));}
  EnableVertexAttribArray(8);VertexAttribPointer(8,3,GL_SHORT,false,20,(void*)14);
  BindBuffer(GL_ARRAY_BUFFER,ib);
+ EnableVertexAttribArray(9);VertexAttribPointer(9,3,GL_FLOAT,false,sizeof(Inst),(void*)64);VertexAttribDivisor(9,1);
  for(int i=2;i<=6;i++){EnableVertexAttribArray(i);VertexAttribPointer(i,i==6?4:3,GL_FLOAT,false,sizeof(Inst),(void*)(size_t)((i-2)*12));VertexAttribDivisor(i,1);}
  }
  fclose(f);BindVertexArray(0);
@@ -329,10 +342,11 @@ void setup(){
  if(CheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)throw string("DJ shadow framebuffer unavailable");
  BindFramebuffer(GL_FRAMEBUFFER,0);glBindTexture(GL_TEXTURE_2D,0);
  maskP=program(R"(#version 330
+ layout(location=8)in vec3 rest;layout(location=9)in vec3 fit;
  layout(location=0) in vec3 pos;layout(location=2) in vec3 o;
  layout(location=3) in vec3 a;layout(location=4) in vec3 b;layout(location=5) in vec3 c;
  uniform vec4 view;
- void main(){vec3 w=o+mat3(a,b,c)*pos;
+ void main(){vec3 w=o+mat3(a,b,c)*pos;w.z+=(rest.x>0.?fit.y:fit.x)*(1.-smoothstep(1900.,8600.,rest.y));
  float z=w.z-view.z;
  gl_Position=vec4((w.xy-view.xy-vec2(-.46,-.86)*z)/4.,-z/5.,1.);})",R"(#version 330
  void main(){})");
@@ -414,9 +428,9 @@ mat3x4 skinPose(vec3 q,float code){
  if(w>0.)m=m*(1.-w)+joint(r,row)*w;
  return m;
 }
-uniform int deep;flat out vec3 root;uniform vec4 orbit;uniform vec4 view,clk,sun,origin;flat out float fade;flat out int actor;out vec3 world;out vec3 localPos;flat out float fabric;out vec3 col;out vec2 uv;flat out float mode;
+uniform int deep;layout(location=9)in vec3 fit;flat out float paintMark;flat out vec3 root;uniform vec4 orbit;uniform vec4 view,clk,sun,origin;flat out float fade;flat out int actor;out vec3 world;out vec3 localPos;flat out float fabric;out vec3 col;out vec2 uv;flat out float mode;
 void main(){
- vec3 w=o+mat3(a,b,c)*pos;vec3 sn;root=o;
+ vec3 w=o+mat3(a,b,c)*pos;w.z+=(rest.x>0.?fit.y:fit.x)*(1.-smoothstep(1900.,8600.,rest.y));vec3 sn;root=o;paintMark=fit.z;
  if(tint.w==-8.)w=pos.y<0.?(pos.x<0.?o:a):(pos.x<0.?b:c);
  if(tint.w<=-1000.){mat3x4 m=skinPose(pos*.0001,tint.w);w=vec4(pos*.0001,1.)*m;sn=vec4(nor,0.)*m;}world=w;
  vec2 q=mat2(orbit.x,-orbit.y,orbit.y,orbit.x)*w.xy;
@@ -457,7 +471,7 @@ void main(){
  }
  }
 })",(string("#version 330\n")+shadowCode+R"(
-uniform int deep;flat in vec3 root;uniform vec4 orbit;flat in float fade;flat in int actor;uniform int reliefOn;uniform int iced;uniform sampler2D terrainTex;in vec3 world;in vec3 localPos;flat in float fabric;in vec3 col;in vec2 uv;flat in float mode;out vec4 frag;
+uniform int deep;flat in float paintMark;flat in vec3 root;uniform vec4 orbit;flat in float fade;flat in int actor;uniform int reliefOn;uniform int iced;uniform sampler2D terrainTex;in vec3 world;in vec3 localPos;flat in float fabric;in vec3 col;in vec2 uv;flat in float mode;out vec4 frag;
 void main(){
  float k=1.;
  if(mode==-8.){if(world.z<.13)discard;
@@ -568,6 +582,16 @@ void main(){
  albedo=mix(albedo,vec3(grey)*vec3(.53,.63,.85)+vec3(.035,.047,.084),behind*.80);
  albedo*=(1.-.35*footShade)*(1.+.16*top);
  }
+ if(paintMark>.01&&actor!=0){
+ // Rest-space stain follows the same cloth vertices through every pose.
+ vec2 t=vec2(localPos.y,localPos.z-1.31);
+ t.x+=.12*sin(paintMark*17.)+.17*t.y;
+ float rough=.026*sin(53.*t.y+19.*t.x)+.018*cos(86.*t.x-45.*t.y);
+ float stain=1.-smoothstep(.13,.17,length(t*vec2(.91,.51))+rough);
+ float tail=1.-smoothstep(.023,.042,abs(t.x-.065+.05*t.y)+abs(t.y+.21)*.11+rough*.24);
+ stain=max(stain,tail*(1.-smoothstep(.32,.49,abs(t.y))));
+ vec3 dye=vec3(.34,.013,.033)*(.62+dot(albedo,vec3(.33,.57,.1)));
+ albedo=mix(albedo,dye,stain*.9*(1.-.42*fade));}
  if(actor==2)albedo*=1.-.81*djOcclusion(world);frag=vec4(albedo,k);
 })").c_str());
  GenVertexArrays(1,&vao);BindVertexArray(vao);
@@ -686,7 +710,7 @@ bool pauseGame=false,keys[256]={},held=false,autoFire=false,sound=true;
 float mouseX=.66,mouseY=.45,age=0,hp=100,inv=0,aim=0,fireCD=0,dashCD=0,cleanCD=0,cleanX=100,cleanY=0,spawnCD=0,foot=0,heroSpeed=0;
 V playerLean{};float playerPhase=0;
 int kills=0,gun=0,countGoal=10,combo=0;V hero;
-struct Guest{V p,v;int type;float seed,angle;int life;float climb=0,pace=0,phase=0,roll=0,cool=0;V rollDir{};bool crouched=false;};
+struct Guest{V p,v;int type;float seed,angle;int life;float climb=0,pace=0,phase=0,roll=0,cool=0;V rollDir{};bool crouched=false;float paint=0,sole=-1;};
 struct Body{Guest g{};V v;float age=0,base=0,tilt=0,spin=0;int style=0;};
 struct Kit {const wchar_t* name;int color;float delay,speed,life,size;};
 constexpr Kit kits[]={
@@ -697,7 +721,7 @@ constexpr Kit kits[]={
  {L"Плазма",0x36ffe8,.145f,30,1.1f,.22f},
  {L"Ракетница",0xf45bff,.74f,24,1.36f,.165f}};
 bool explosive(int id){return id==3||id==5;}
-struct Shot{V p,v;float ttl;int color,id;float travel;};
+struct Shot{V p,v;float ttl;int color,id;float travel;shared_ptr<int> left{};};
 struct DropFX{V p,v;float ttl,size,angle;int color;bool chunk;};
 struct Stain{V p;float age,size,angle;int color;};
 struct Nova{V p;float age,radius;int color;};
@@ -759,7 +783,7 @@ void resetRun(){
 
 vector<Guest> guests;vector<Body> falls;vector<Shot> shots;vector<Dust> sparks;vector<Loot> loot;
 constexpr int NX=92,NY=68;// Frozen records never receive forces or animation updates.
-struct Skeleton {array<V,15> x{};V lo,hi;};
+struct Skeleton {array<V,15> x{};V lo,hi;float paint=0;};
 struct RestPose { V p; float yaw,seed; int type;bool articulated=false;Skeleton rig{};float settledAt=clockT; };
 struct Cell{vector<RestPose> frozen;Body top;int layers=0;float h=0;};
 Cell terrain[NX*NY];int buried=0;
@@ -823,6 +847,15 @@ float ground(V p){
  int i=int(x)+int(y)*NX;x-=int(x);y-=int(y);
  return (1-y)*((1-x)*terrain[i].h+x*terrain[i+1].h)+y*((1-x)*terrain[i+NX].h+x*terrain[i+NX+1].h);
 }
+void updateSurface();
+float pathHeight(V);
+float standing(const Guest& e){return e.sole<0?ground(e.p):e.sole;}
+float followFloor(float current,float target,float dt){
+ if(current<0)return target;
+ float delta=target-current;
+ if(abs(delta)<.001f)return target;
+ float speed=delta>0?12.f:8.f;
+ return current+clamp(delta*min(1.f,dt*32.f),-speed*dt,speed*dt);}
 void advanceWave(){wave++;waveAge=0;spawnCD=0;}
 
 bool dirty[NX*NY];bool rebuild=true;
@@ -912,16 +945,16 @@ void rigMesh(const Skeleton& sk,int look,int cloth,float fade=0){
  V t=O-a*R.x-b*R.y-c*R.z;
  for(float v:{a.x,b.x,c.x,t.x,a.y,b.y,c.y,t.y,a.z,b.z,c.z,t.z})boneRows.push_back(v);
  }
- mesh.poses[138].push_back({{fade,0,0},X,{float(sex),1,0},Z,rgb(cloth),-1000.f-row});
+ mesh.poses[138].push_back({{fade,0,0},X,{float(sex),1,0},Z,rgb(cloth),-1000.f-row,{0,0,blood?sk.paint:0.f}});
 }
 void drop(Guest g,V push,int style){
  V u=push.len()>.1?push.unit():dir(g.angle),v=cross(Z,u);
- V p=g.p+Z*(.93f+ground(g.p));
- Moving b;b.impulse=push;b.reaction=style;b.s=shape(p,Z,v,sinf(g.seed)*.14f);b.look=g.type;b.seed=g.seed;
+ V p=g.p+Z*(.93f+standing(g));
+ Moving b;b.impulse=push;b.reaction=style;b.s=shape(p,Z,v,sinf(g.seed)*.14f);b.look=g.type;b.seed=g.seed;b.s.paint=g.paint;
  V facing=dir(g.angle),lat=cross(Z,facing);
  auto& pose=dancers[2+femaleLook(g.type)].anchors[bodyFrame(g)];
  for(int i=0;i<15;i++){auto q=pose[i];
- b.s.x[i]=g.p+Z*(ground(g.p)+q.z*heightScale(g.type))+(facing*q.x-lat*q.y)*widthScale(g.type);}
+ b.s.x[i]=g.p+Z*(standing(g)+q.z*heightScale(g.type))+(facing*q.x-lat*q.y)*widthScale(g.type);}
  p=b.s.x[0];
  for(int i=0;i<15;i++){V r=b.s.x[i]-p;
  if(style==3)b.vel[i]=push+Z*(-1.7f)+u*(r.z*1.1f)+v*(r.z*.68f*sinf(g.seed));
@@ -1035,7 +1068,7 @@ void land(Body b,bool spill=false){
  invalidate(idx);auto& c=terrain[idx];b.age=2;b.tilt=pi/2;b.base=stage==RIDGE?c.h:min(1.18f,c.h);b.g.p.z=b.base;
  b.spin=0;b.v={};b.g.v={};b.g.climb=0;
  c.frozen.push_back({b.g.p,b.g.angle,b.g.seed,b.g.type});
- auto& r=c.frozen.back();r.rig=shape(r.p+Z*.23f,dir(r.yaw),cross(Z,dir(r.yaw)));extents(r.rig);
+ auto& r=c.frozen.back();r.rig=shape(r.p+Z*.23f,dir(r.yaw),cross(Z,dir(r.yaw)));r.rig.paint=b.g.paint;extents(r.rig);
  if(c.layers)buried++;c.top=b;c.layers++;c.h=layerHeight(c.layers);peak=max(peak,c.h);}
 void burst(V p,int color,int n=10){for(int i=0;i<n&&sparks.size()<1300;i++)
  sparks.push_back({p,dir(rnd(0,6.28))*rnd(1,6)+Z*rnd(1,6),rnd(.17,.57),i%3?color:gold});}
@@ -1043,7 +1076,7 @@ void knock(int i,V push,int style){
  Guest g=guests[i];guests[i]=guests.back();guests.pop_back();
  if(physical&&active.size()<52){drop(g,push,style);return;}
  if(falls.size()>=32){land(falls.front());falls.erase(falls.begin());}
- Body b;b.g=g;b.g.p.z=ground(g.p);b.style=style;b.v=push+Z*(style==4?5.7f:style==2?3.1f:style==3?-1.2f:.6f);b.spin=rnd(-2.3,2.3);b.g.angle=atan2f(push.y,push.x);falls.push_back(b);}
+ Body b;b.g=g;b.g.p.z=standing(g);b.style=style;b.v=push+Z*(style==4?5.7f:style==2?3.1f:style==3?-1.2f:.6f);b.spin=rnd(-2.3,2.3);b.g.angle=atan2f(push.y,push.x);falls.push_back(b);}
 void addGuest(bool inside=false){
  int edge=rng()%3,look=rng()%10;V p;
  if(inside)p={rnd(-15,15),rnd(-20,1),0};
@@ -1124,9 +1157,10 @@ void reset(Stage s){resetRun();showroom=false;freezeScene=false;
  countGoal=s==BENCH?100:s==MENU?20:10;
  for(int i=0;i<countGoal;i++){addGuest(true);if(s==MENU)guests.back().p.x=rnd(-2,16);}
  wave=1;waveAge=peak=0;contacts=0;
- if(s==RIDGE){hero={0,0};guests.clear();gun=1;autoFire=true;aim=pi;
+ if(s==RIDGE){hero={0,0};guests.clear();gun=2;autoFire=true;aim=pi;
  for(int j=0;j<18;j++){addGuest();guests.back().p.x=-34.f-j*.045f;}}
- if(s==FIGHT){guests.clear();for(int i=0;i<14;i++)addGuest();}
+ if(s==CLUB)gun=2;
+ if(s==FIGHT){gun=2;guests.clear();for(int i=0;i<14;i++)addGuest();}
  if(s==BENCH){benchW=width;benchH=height;benchFX=fx;hero.y=-10;
  for(int i=0;i<1000;i++){Body b;b.g={{rnd(-16,16),rnd(-19,0)}, {},int(rng()%10),rnd(0,6),rnd(0,6),1};land(b);}}
 }
@@ -1184,9 +1218,21 @@ void advanceFX(float dt){
  if(stains.size()<240)stains.push_back(m);else stains[stainSlot++%240]=m;
  f=paintFX.back();paintFX.pop_back();}}
 }
+void transferPaint(int j,V forward){
+ int next=-1;float best=4.5f;
+ const auto& a=guests[j];
+ for(int i=0;i<int(guests.size());i++)if(i!=j){
+ auto& b=guests[i];V v=b.p-a.p;
+ float along=v.x*forward.x+v.y*forward.y;
+ float across=abs(v.x*forward.y-v.y*forward.x);
+ if(along<.10f||along>3.6f||across>.59f+.08f*along||abs(standing(b)-standing(a))>1.35f)continue;
+ float score=along+across*1.8f;
+ if(score<best){next=i;best=score;}}
+ if(next>=0){auto& g=guests[next];g.paint=.65f+.33f*abs(sinf(g.seed*5.16f));}}
 void hitGuest(int j,int id,V push,int damage){
  auto& e=guests[j];V p=e.p;bool dead=(e.life-=damage)<=0;
- splatter(p+Z*(ground(p)+1.08f),push,dead,id);
+ if(blood&&id==2)transferPaint(j,push.unit());
+ splatter(p+Z*(standing(e)+1.08f),push,dead,id);
  if(hitSound<=0){cue(12);hitSound=.095f;}
  if(!dead)return;
  if(advanceRun())xp+=(e.type==0?40:20)*(100+5*ranks[7])/100;
@@ -1209,7 +1255,7 @@ void nova(const Shot& b){
  for(int j=int(guests.size())-1;j>=0;--j){
  V d=guests[j].p-b.p;d.z=0;float distance=d.len();
  if(distance>=radius)continue;
- float dz=ground(guests[j].p)+1-b.p.z;
+ float dz=standing(guests[j])+1-b.p.z;
  distance=sqrtf(distance*distance+dz*dz*.56f);if(distance>radius)continue;
  V axis=d.len()>.42f?d.unit():V{b.v.x,b.v.y,0}.unit();
  hitGuest(j,b.id,axis*(5.4f+(1-distance/radius)*6.1f),4);}
@@ -1217,9 +1263,11 @@ void nova(const Shot& b){
 void fireKit(V source,V delta){
  const auto& kit=kits[gun];cue(gun>=3?gun+1:gun);fireCD=kit.delay/(1+.04f*ranks[0]);flash=.085f;
  float distance=max(.75f,V{delta.x,delta.y}.len());
+ // A whole fan shares five distinct contacts, not five per trail.
+ shared_ptr<int> left=gun==2?make_shared<int>(5):nullptr;
  for(int j=gun==2?-3:0;j<=(gun==2?3:0);j++){
  V d=dir(aim+j*.098f);float slope=delta.z/distance;
- shots.push_back({source,(d+Z*slope)*kit.speed,kit.life,kit.color,gun,explosive(gun)?distance:999.f});}
+ shots.push_back({source,(d+Z*slope)*kit.speed,kit.life,kit.color,gun,explosive(gun)?distance:999.f,left});}
 }
 void drawFX(){
  for(auto& m:stains)if(visible(m.p)){
@@ -1286,7 +1334,7 @@ void step(float dt){
  countGoal=age<10?100:age<20?250:500;
  if(age>=30){stage=RESULT;if(!samples.empty()){sort(samples.begin(),samples.end());double sum=0;for(double f:samples)sum+=f;meanFPS=1000*samples.size()/sum;p99=samples[size_t(.99*samples.size())];}return;}
  if(floorf(age*22)>floorf((age-dt)*22)&&!guests.empty()){
- int j=rng()%guests.size();V p=guests[j].p+Z*(ground(guests[j].p)+1);V kick=dir(rnd(0,6.28))*5;
+ int j=rng()%guests.size();V p=guests[j].p+Z*(standing(guests[j])+1);V kick=dir(rnd(0,6.28))*5;
  bool blast=int(age*22)%8==0;
  splatter(p,kick,true,blast?3:1);
  if(blast)novas.push_back({p,0,4.f,kits[3].color});
@@ -1300,6 +1348,7 @@ void step(float dt){
  else if(stage==FIGHT){spawnCD-=dt;if(spawnCD<=0&&guests.size()<500){addGuest();spawnCD=1.f/min(18.f,2.5f+age*.077f);}}
  else while(int(guests.size())<countGoal)addGuest(true);
  advanceFX(dt);dashCD-=dt;fireCD-=dt;inv-=dt;cleanCD-=dt;
+ if(runMode()||stage==CLUB)updateSurface();
  V move=stage==BENCH?V{}:walk();float h=ground(hero);heroSpeed=move.len()*7.6f*altitude(h);
  if(stage==RIDGE||stage==FIGHT||stage==CLUB){
  float rise=ground(hero+move*.44f)-h;
@@ -1307,19 +1356,22 @@ void step(float dt){
  playerLean+=(move*clamp(rise*.44f,-.105f,.20f)-playerLean)*min(1.f,dt*12);
  playerPhase=fmodf(playerPhase+heroSpeed*dt/5.6f,1.f);
  }
- heroSpeed*=1+.04f*ranks[1];hero+=move*(heroSpeed*dt);bound(hero);foot=max(ground(hero),foot-dt*9.f);
+ heroSpeed*=1+.04f*ranks[1];hero+=move*(heroSpeed*dt);bound(hero);if(stage!=BENCH){
+ float target=pathHeight(hero);
+ foot=followFloor(foot,target,dt);
+ if(abs(target-foot)>1.6f)foot=target;}
  cameraTick(dt);
  if(stage==RIDGE)smoothAxis(mapLift,mapRate,max(0.f,peak-4.f),dt,3.f);
  V hand=hero+Z*(1.2f+foot),target=worldXY({cam.x+(mouseX*2-1)*cw,cam.y+(mouseY*2-1)*ch+slope,1});
  float best=1e6;
  if(stage==RIDGE){
  float score=1.65f;
- for(auto& e:guests){V u=e.p+Z*(ground(e.p)+1);
+ for(auto& e:guests){V u=e.p+Z*(standing(e)+1);
  V projected=localXY(u-target);projected.y-=slope*(u.z-1);projected.z=0;
  if(projected.len()<score){score=projected.len();target.z=u.z;}}
  target+=worldXY(Y)*(slope*(target.z-1));
  }
- if(autoFire&&!held){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(ground(e.p)+1);}}}
+ if(autoFire&&!held){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
  V delta=target-hand;aim=atan2f(delta.y,delta.x);
  if((held||(autoFire&&best<(stage==RIDGE?8.4f:26.f)))&&fireCD<=0&&stage!=BENCH){
  fireKit(hand,delta);
@@ -1334,7 +1386,7 @@ void step(float dt){
  if(stage==RIDGE||stage==FIGHT){
  float base=stage==RIDGE?4.55f:e.v.len();slopeMotion(e,d.unit(),base,dt);}
  e.p+=e.v*dt;e.angle=atan2f(e.v.y,e.v.x);
- if(stage==RIDGE&&dist<.75&&inv<=0&&abs(ground(e.p)-foot)<1.2f){contacts++;inv=.57;if(advanceRun()){hp-=8;if(hp<=0){stage=END;return;}}}
+ if(stage==RIDGE&&dist<.75&&inv<=0&&abs(standing(e)-foot)<1.2f){contacts++;inv=.57;if(advanceRun()){hp-=8;if(hp<=0){stage=END;return;}}}
  if(stage==FIGHT&&dist<.75&&inv<=0){inv=.57;hp-=10;if(hp<=0){stage=END;return;}}
  }else{e.angle=e.seed+.55f*sinf(clockT*2+e.seed);e.v=dir(e.angle)*1.8f;
  if(stage==BENCH)e.p+=dir(clockT+e.seed)*(dt*1.7f);}
@@ -1344,19 +1396,31 @@ void step(float dt){
  V q=p-guests[j].p;float len=q.len();if(len<.81&&len>.0001){V diff=q*((.81f-len)*.22f/len);p+=diff;guests[j].p+=diff*-1;}}
  link[i]=head[k];head[k]=i;
  }
- for(int i=int(shots.size())-1;i>=0;i--){Shot& b=shots[i];float speed=kits[b.id].speed;
+ if(stage!=BENCH)for(auto& e:guests)e.sole=followFloor(e.sole,pathHeight(e.p),dt);
+ for(int i=int(shots.size())-1;i>=0;i--){Shot& b=shots[i];
+ if(b.left&&!*b.left){shots[i]=shots.back();shots.pop_back();continue;}
+ float speed=kits[b.id].speed;
  if(b.id<3&&fx&&mist.size()<144&&int(age*120)%3==0)mist.push_back({b.p,b.v,0,1});
  float moveTime=min(dt,b.travel/speed);b.p+=b.v*moveTime;b.travel-=moveTime*speed;b.ttl-=dt;
  if(explosive(b.id)){
  bool boom=b.travel<.001f||b.ttl<=0||b.p.z<ground(b.p);
- if(!boom)for(auto& e:guests){V diff=e.p-b.p;diff.z+=ground(e.p)+1;if(diff.len()<.67f){boom=true;break;}}
+ if(!boom)for(auto& e:guests){V diff=e.p-b.p;diff.z+=standing(e)+1;if(diff.len()<.67f){boom=true;break;}}
  if(boom){nova(b);shots[i]=shots.back();shots.pop_back();}continue;}
- for(int j=int(guests.size())-1;j>=0;j--){auto& e=guests[j];V q=e.p-b.p;q.z=0;
- if(q.len()<(b.id==4?.73f:.54f)&&b.p.z<ground(e.p)+2.2f&&b.p.z>ground(e.p)-.25f){
- b.ttl=0;V forward=V{b.v.x,b.v.y,0}.unit();
- hitGuest(j,b.id,forward*(b.id==2?9.8f:b.id==0?2.8f:.48f),b.id==2||b.id==4?3:1);
+ V forward=V{b.v.x,b.v.y,0}.unit();
+ while(b.ttl>0){
+ int next=-1;float nearest=10;
+ for(int j=0;j<int(guests.size());j++){auto& e=guests[j];V q=e.p-b.p;q.z=0;
+ if(q.len()>=(b.id==4?.73f:.54f))continue;
+ float z=standing(e);
+ if(b.p.z>=z+2.2f||b.p.z<=z-.25f)continue;
+ float d=q.x*forward.x+q.y*forward.y;
+ if(d<nearest){nearest=d;next=j;}}
+ if(next<0)break;
+ bool gone=guests[next].life<=3;
+ hitGuest(next,b.id,forward*(b.id==2?9.8f:b.id==0?2.8f:.48f),b.id==2||b.id==4?3:1);
  if(b.id==4){burst(b.p,b.color,9);if(novas.size()<16)novas.push_back({b.p,0,1.33f,b.color});}
- break;}}
+ if(!b.left||--*b.left==0||!gone)b.ttl=0;
+ }
  if(stage!=RIDGE&&b.ttl>0&&b.p.z<ground(b.p)){auto& c=terrain[cell(b.p)];if(c.layers){invalidate(cell(b.p));burst(b.p,gold);c.frozen.pop_back();
  if(--c.layers==0)c=Cell{};else{buried--;c.h=0;for(auto& r:c.frozen)c.h=max(c.h,r.articulated?r.rig.hi.z:r.p.z+.235f);
  auto& r=c.frozen.back();c.top.g.p=r.p;c.top.g.angle=r.yaw;c.top.g.seed=r.seed;c.top.g.type=r.type;c.top.base=r.p.z;}}b.ttl=0;}
@@ -1391,6 +1455,19 @@ const int looks[]={0xfa73a7,0xadc9fa,0x251f35,0xffc026,0x8f38fa,0x76f199,0xf83e3
  // not just the centre of the coarse gameplay column.
 constexpr int SUB=16,SW=NX*SUB,SH=NY*SUB;
 float contact[SH][SW];
+constexpr int GX=SW/4,GY=SH/4;
+float surface20[GY][GX];
+float pathHeight(V p){
+ // A rolling support envelope bridges small gaps between adjacent meshes.
+ float x=(p.x+36)*5-.5f,y=(p.y+27)*5-.5f;
+ int ix=int(x),iy=int(y);float best=0;
+ for(int j=max(0,iy-3);j<=min(GY-1,iy+3);j++)
+ for(int i=max(0,ix-3);i<=min(GX-1,ix+3);i++){
+ float h=surface20[j][i];if(h<=best)continue;
+ float dx=x-i,dy=y-j;
+ best=max(best,h-.32f*max(0.f,sqrtf(dx*dx+dy*dy)-.94f));}
+ return best;
+}
 float support(V center,V u,V v){
  float best=0;
  int ix=int((center.x+36)*20),iy=int((center.y+27)*20);
@@ -1438,14 +1515,14 @@ void outfit(V hips,V neck,V head,V f,V side,V up,float broad,int id,int cloth,in
  add(1,hips+up*.09+f*.171,f*.014,side*.061,up*.039,gold,2);
 }
 bool mappingContact=false;
-void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool asleep=false,bool walking=false,int anim=-1){
+void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool asleep=false,bool walking=false,int anim=-1,float mark=0){
  size_t start[meshes];for(int i=1;i<meshes;i++)start[i]=group[i].size();
  bool dj=id==10,staff=id==11;int cloth=dj?0xfdf4df:staff?ink:looks[id],skin=(id%3==1?0xb77555:id%3==2?0x8d513d:0xf7bc92);
  V u=dir(a),v=cross(Z,u),up=Z*cosf(tilt)+u*sinf(tilt),front=u*cosf(tilt)-Z*sinf(tilt);
  float s=id==0?1.14f:1.f;float broad=id==0?.39f:.29f;
  V hips=p+Z*((.87f+.045f*abs(stride))*cosf(tilt)+.23f*sinf(tilt))*s;
  V feet[2];float floors[2]={};
- if(walking){
+ if(walking&&mappingContact){
  // Shoes stay horizontal as the torso bends. Solve each leg separately.
  float high=0;
  for(int i=0;i<2;i++){
@@ -1465,14 +1542,32 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  if(!mappingContact){
  if(!walking&&!staff){
  auto rig=shape(p+Z*(.23f+.74f*cosf(tilt)),up,v,sinf(seed)*.105f);
- rigMesh(rig,id,cloth);return;}
+ rig.paint=mark;rigMesh(rig,id,cloth);return;}
  detailed++;int frame=staff?0:anim>=0?anim:guestFrame(id,seed);
  if(dj&&!showroom)frame=heroSpeed>.2f?140+int(playerPhase*28):139;
  float h=heightScale(id),w=widthScale(id);
- if(!showroom&&walking&&frame<200)p.z=max(p.z,min(p.z+.24f,max(floors[0],floors[1])));
+ 
  V axis=Z+u*(frame>=200?0.f:tilt*.29f);if(dj&&!showroom)axis+=playerLean;
  auto& d=dancers[femaleLook(id)+((showroom||dj||staff||lab||(p-hero).len()<4.f)?0:2)];
- Inst item={p,u*(w*.0001f),v*(-w*.0001f),axis*(h*.0001f),rgb(cloth),p.z>.01f?100.f:0.f};
+ Inst item={p,u*(w*.0001f),v*(-w*.0001f),axis*(h*.0001f),rgb(cloth),p.z>.01f?100.f:0.f};item.fit.z=blood?mark:0.f;
+ if(walking&&!showroom&&!lab&&stage!=BENCH&&stage!=MENU&&frame<200){
+ float adjust[2]{};
+ for(int leg=0;leg<2;leg++){
+ V q=d.shoes[frame][leg];
+ V shoe=p+(u*q.x-v*q.y)*w+axis*(q.z*h);
+ float floor=support(shoe,u,v);
+ float air=max(0.f,q.z*h);
+ float raise=floor>0?.023f:0.f;
+ adjust[leg]=floor+raise-shoe.z+air;
+ // Keep the swing phase and only lower a planted foot, never stretch a leg across a cliff.
+ adjust[leg]=max(adjust[leg],-.23f);}
+ float shift=max(0.f,max(adjust[0],adjust[1])-.36f);
+ p.z+=shift;item.o=p;
+ item.fit.x=max(-.23f,adjust[0]-shift);item.fit.y=max(-.23f,adjust[1]-shift);
+ if(testing)for(int i=0;i<2;i++){
+ float gap=shift+(i?item.fit.y:item.fit.x)-adjust[i];
+ testedFeet++;minGap=min(minGap,gap);if(gap<-.0001f)below++;}
+ }
  if(dj){
  auto point=[&](int i){V q=d.anchors[frame][i];return p+(u*q.x-v*q.y)*w+axis*(q.z*h);};
  V ear=point(2),top=ear+Z*.223;
@@ -1642,6 +1737,12 @@ void updateSurface(){
  }
  for(int k=0;k<4;k++)group[k].resize(prior[k]);
  }
+ for(int k=0;k<NX*NY;k++)if(dirty[k]){
+ int x0=k%NX*4,y0=k/NX*4;
+ for(int y=y0;y<y0+4;y++)for(int x=x0;x<x0+4;x++){
+ float h=0;for(int j=0;j<4;j++)for(int i=0;i<4;i++)
+ h=max(h,contact[4*y+j][4*x+i]);
+ surface20[y][x]=h;}}
  fill(begin(dirty),end(dirty),false);rebuild=false;
 }
 void decor(){
@@ -1735,11 +1836,11 @@ void render(){axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=ice;djFram
  if(l.count>9)box({cleanX+2.35f,cleanY+(i-5)*.64f,top*.39f},.83,.33,top*.40f,0x593545);
  }}
  for(auto& b:active)if(visible(b.s.x[0]))drawRig(b.s,b.look);
- for(auto& b:falls)if(visible(b.g.p))person(b.g.p,b.g.angle,b.g.type,.43f,b.tilt,b.g.seed,b.tilt>=1.5f);
- for(auto& g:guests)if(visible(g.p+Z*ground(g.p))){
+ for(auto& b:falls)if(visible(b.g.p))person(b.g.p,b.g.angle,b.g.type,.43f,b.tilt,b.g.seed,b.tilt>=1.5f,false,-1,b.g.paint);
+ for(auto& g:guests)if(visible(g.p+Z*standing(g))){
  float s=sinf(clockT*((stage==FIGHT||stage==RIDGE)?12:6.91)+g.seed);
- person(g.p+Z*(ground(g.p)+((stage==FIGHT||stage==RIDGE)?0:.13f*abs(s))),g.angle,g.type,s,.94f*g.climb,g.seed,false,true,bodyFrame(g));
- if(ice>0){V base=g.p+Z*(ground(g.p)+.06f);
+ person(g.p+Z*(standing(g)+((stage==FIGHT||stage==RIDGE)?0:.13f*abs(s))),g.angle,g.type,s,.94f*g.climb,g.seed,false,true,bodyFrame(g),g.paint);
+ if(ice>0){V base=g.p+Z*(standing(g)+.06f);
  for(int j=0;j<4;j++){V a=base+dir(j*1.57f)*.41f;
  add(3,a+Z*.44f,X*.18f,Y*.19f,Z*(.56f+.16f*(j%2)),j%2?0x4599db:0x91eaff,2);}}}
  for(auto& l:loot){
@@ -1825,7 +1926,7 @@ int cardAt(float x,float y){
 void showChoice(float w,float h){
  rect(0,0,w,h,0x060610,.83);
  float a=cardWidth(),left=w*.5f-(3*a+32)*.5f,y=h*.5f-112;
- txt(left,y-76,L"DISCO MORTIS    /    RELIEF",gold,3);
+ txt(left,y-76,L"DISCO MORTIS    /    STRIDE",gold,3);
  txt(left,y-34,L"УРОВЕНЬ "+n(lvl)+L"     /     Выбери один навык",ivory,1);
  for(int i=0;i<3;i++){
  int k=offer[i],rank=k<8?ranks[k]:0;auto& p=perks[k];float x=left+i*(a+16);
@@ -1931,7 +2032,7 @@ void hud(){
  rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?labels[i]:i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.17    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.18    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2114,7 +2215,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.17   /   Relief",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.18   /   Stride",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");

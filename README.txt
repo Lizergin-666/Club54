@@ -1,4 +1,5 @@
-﻿DISCO MORTIS  0.17   /   RELIEF
+﻿Из GitHub сначала выполните Play.cmd для подготовки данных. См. STATUS.md.
+DISCO MORTIS  0.18   /   STRIDE
 Windows x64 • OpenGL 3.3
 
 Распакуйте всю папку. Запустите DiscoMortis.exe рядом с club.dat и plate.bmp.
