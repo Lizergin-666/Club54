@@ -35,7 +35,9 @@ goto finish
 :verify
 set "localsha="
 set "remotesha="
-for /f %%h in ('git -c safe.directory="%project%" rev-parse %1') do set "localsha=%%h"
+git -c safe.directory="%project%" rev-parse %1 > ".git\club54-local.txt" 2>> "%log%"
+if errorlevel 1 exit /b 1
+set /p localsha=<".git\club54-local.txt"
 for /f "tokens=1,2" %%h in (.git\club54-refs.txt) do if "%%i"=="%1" set "remotesha=%%h"
 if not defined localsha exit /b 1
 if not "%localsha%"=="%remotesha%" exit /b 1
