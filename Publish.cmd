@@ -46,6 +46,5 @@ echo Публикация не подтверждена. Проект сохра
 set "rc=1"
 :finish
 type "%log%"
-if /i not "%~1"=="--no-window" start "" "%SystemRoot%\System32
-otepad.exe" "%log%"
+if /i not "%~1"=="--no-window" start "" "%SystemRoot%\System32\notepad.exe" "%log%"
 exit /b %rc%
