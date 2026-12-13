@@ -3,12 +3,14 @@ setlocal EnableExtensions
 chcp 65001 >nul
 cd /d "%~dp0" || exit /b 1
 title Club54 - GitHub sync
+rem Trust this project only for Git commands invoked inside this script.
+set "project=%CD:\=/%"
 set "log=%~dp0Club54-result.txt"
 echo Club54 / %date% %time% > "%log%"
 if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%ProgramFiles%\Git\cmd;%PATH%"
 git --version >> "%log%" 2>&1
 if errorlevel 1 goto fail
-git remote get-url --push origin > ".git\club54-target.txt" 2>> "%log%"
+git -c safe.directory="%project%" remote get-url --push origin > ".git\club54-target.txt" 2>> "%log%"
 if errorlevel 1 goto fail
 set "target="
 set /p target=<".git\club54-target.txt"
@@ -16,9 +18,9 @@ if /i not "%target%"=="https://github.com/Lizergin-666/Club54.git" goto wrong
 echo Репозиторий Club54 найден. >> "%log%"
 echo Отправляю проект на GitHub. Оставьте окно открытым до появления результата.
 echo Если откроется GitHub, подтвердите вход в браузере.
-git -c http.version=HTTP/1.1 -c http.postBuffer=157286400 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=120 push --atomic -u origin main refs/tags/v0.17.0 refs/tags/v0.18.0 >> "%log%" 2>&1
+git -c safe.directory="%project%" -c http.version=HTTP/1.1 -c http.postBuffer=157286400 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=120 push --atomic origin main refs/tags/v0.17.0 refs/tags/v0.18.0 >> "%log%" 2>&1
 if errorlevel 1 goto fail
-git ls-remote origin refs/heads/main refs/tags/v0.17.0 refs/tags/v0.18.0 > ".git\club54-refs.txt" 2>> "%log%"
+git -c safe.directory="%project%" ls-remote origin refs/heads/main refs/tags/v0.17.0 refs/tags/v0.18.0 > ".git\club54-refs.txt" 2>> "%log%"
 if errorlevel 1 goto fail
 for %%r in (refs/heads/main refs/tags/v0.17.0 refs/tags/v0.18.0) do (
   call :verify %%r
@@ -33,7 +35,7 @@ goto finish
 :verify
 set "localsha="
 set "remotesha="
-for /f %%h in ('git rev-parse %1') do set "localsha=%%h"
+for /f %%h in ('git -c safe.directory="%project%" rev-parse %1') do set "localsha=%%h"
 for /f "tokens=1,2" %%h in (.git\club54-refs.txt) do if "%%i"=="%1" set "remotesha=%%h"
 if not defined localsha exit /b 1
 if not "%localsha%"=="%remotesha%" exit /b 1
