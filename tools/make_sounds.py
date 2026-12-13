@@ -8,12 +8,12 @@ SR = 44100
 OUT = Path(__file__).resolve().parents[1] / 'audio'
 # slot file: (source name part, start s, end s, peak)
 CUTS = {
-    'snap':    ('Pistol_Luger_Shot_X5',        0.00, 0.95, .92),  # pistol
-    'drive':   ('AK47_catacombs',              0.44, 0.71, .90),  # AK, one shot of the burst
-    'slam':    ('Saiga 12',                    0.10, 1.70, .95),  # shotgun
-    'launch':  ('Rocket Launcher - Shot - 04', 0.00, 2.40, .90),  # RPG
-    'ion':     ('PM_SFG_VOL1_WEAPON_4_4',      0.00, 0.90, .80),  # plasma
-    'flare':   ('flare_shot_explosion_003',    0.00, 2.10, .88),  # flare launcher
+    'snap':    ('Pistol_Luger_Shot_X5',        0.00, 0.95, .55),  # pistol
+    'drive':   ('AK47_catacombs',              0.44, 0.71, .54),  # AK, one shot of the burst
+    'slam':    ('Saiga 12',                    0.10, 1.70, .57),  # shotgun
+    'launch':  ('Rocket Launcher - Shot - 04', 0.00, 2.40, .54),  # RPG
+    'ion':     ('PM_SFG_VOL1_WEAPON_4_4',      0.00, 0.90, .48),  # plasma
+    'flare':   ('flare_shot_explosion_003',    0.00, 2.10, .53),  # flare launcher
     'burst':   ('Realistic Explosion 15',      0.00, 2.36, .97),  # explosion
     'impact0': ('Punch_Spurt Blood',           0.01, 0.50, .62),  # bullet hits flesh
     'impact1': ('GORESplt_Gore',               0.05, 0.60, .58),
