@@ -44,6 +44,38 @@ struct Lens {bool perspective=true,parallax=false,shadow=true;float fov=28,blur=
 bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
+// Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
+int camMode=0;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
+float VP[16],IVP[16];V eyePos,eyeDir{1,0,0};
+void mulMat(const float*a,const float*b,float*o){for(int c=0;c<4;c++)for(int w=0;w<4;w++){float t=0;for(int k=0;k<4;k++)t+=a[k*4+w]*b[c*4+k];o[c*4+w]=t;}}
+void invMat(const float*m,float*o){
+ float v[16];
+ v[0]=m[5]*m[10]*m[15]-m[5]*m[11]*m[14]-m[9]*m[6]*m[15]+m[9]*m[7]*m[14]+m[13]*m[6]*m[11]-m[13]*m[7]*m[10];
+ v[4]=-m[4]*m[10]*m[15]+m[4]*m[11]*m[14]+m[8]*m[6]*m[15]-m[8]*m[7]*m[14]-m[12]*m[6]*m[11]+m[12]*m[7]*m[10];
+ v[8]=m[4]*m[9]*m[15]-m[4]*m[11]*m[13]-m[8]*m[5]*m[15]+m[8]*m[7]*m[13]+m[12]*m[5]*m[11]-m[12]*m[7]*m[9];
+ v[12]=-m[4]*m[9]*m[14]+m[4]*m[10]*m[13]+m[8]*m[5]*m[14]-m[8]*m[6]*m[13]-m[12]*m[5]*m[10]+m[12]*m[6]*m[9];
+ v[1]=-m[1]*m[10]*m[15]+m[1]*m[11]*m[14]+m[9]*m[2]*m[15]-m[9]*m[3]*m[14]-m[13]*m[2]*m[11]+m[13]*m[3]*m[10];
+ v[5]=m[0]*m[10]*m[15]-m[0]*m[11]*m[14]-m[8]*m[2]*m[15]+m[8]*m[3]*m[14]+m[12]*m[2]*m[11]-m[12]*m[3]*m[10];
+ v[9]=-m[0]*m[9]*m[15]+m[0]*m[11]*m[13]+m[8]*m[1]*m[15]-m[8]*m[3]*m[13]-m[12]*m[1]*m[11]+m[12]*m[3]*m[9];
+ v[13]=m[0]*m[9]*m[14]-m[0]*m[10]*m[13]-m[8]*m[1]*m[14]+m[8]*m[2]*m[13]+m[12]*m[1]*m[10]-m[12]*m[2]*m[9];
+ v[2]=m[1]*m[6]*m[15]-m[1]*m[7]*m[14]-m[5]*m[2]*m[15]+m[5]*m[3]*m[14]+m[13]*m[2]*m[7]-m[13]*m[3]*m[6];
+ v[6]=-m[0]*m[6]*m[15]+m[0]*m[7]*m[14]+m[4]*m[2]*m[15]-m[4]*m[3]*m[14]-m[12]*m[2]*m[7]+m[12]*m[3]*m[6];
+ v[10]=m[0]*m[5]*m[15]-m[0]*m[7]*m[13]-m[4]*m[1]*m[15]+m[4]*m[3]*m[13]+m[12]*m[1]*m[7]-m[12]*m[3]*m[5];
+ v[14]=-m[0]*m[5]*m[14]+m[0]*m[6]*m[13]+m[4]*m[1]*m[14]-m[4]*m[2]*m[13]-m[12]*m[1]*m[6]+m[12]*m[2]*m[5];
+ v[3]=-m[1]*m[6]*m[11]+m[1]*m[7]*m[10]+m[5]*m[2]*m[11]-m[5]*m[3]*m[10]-m[9]*m[2]*m[7]+m[9]*m[3]*m[6];
+ v[7]=m[0]*m[6]*m[11]-m[0]*m[7]*m[10]-m[4]*m[2]*m[11]+m[4]*m[3]*m[10]+m[8]*m[2]*m[7]-m[8]*m[3]*m[6];
+ v[11]=-m[0]*m[5]*m[11]+m[0]*m[7]*m[9]+m[4]*m[1]*m[11]-m[4]*m[3]*m[9]-m[8]*m[1]*m[7]+m[8]*m[3]*m[5];
+ v[15]=m[0]*m[5]*m[10]-m[0]*m[6]*m[9]-m[4]*m[1]*m[10]+m[4]*m[2]*m[9]+m[8]*m[1]*m[6]-m[8]*m[2]*m[5];
+ float det=m[0]*v[0]+m[1]*v[4]+m[2]*v[8]+m[3]*v[12];det=abs(det)<1e-12f?0:1/det;
+ for(int i=0;i<16;i++)o[i]=v[i]*det;}
+void clipOf(V p,float c[4]){for(int w=0;w<4;w++)c[w]=VP[w]*p.x+VP[4+w]*p.y+VP[8+w]*p.z+VP[12+w];}
+void buildView(V eye,V look,float fov,float aspect){
+ V f=look.unit(),side=cross(Z,f).unit(),up=cross(f,side);
+ auto d=[](V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+ float view[16]={side.x,up.x,-f.x,0, side.y,up.y,-f.y,0, side.z,up.z,-f.z,0, -d(side,eye),-d(up,eye),d(f,eye),1};
+ float nr=.05f,fr=240,t=1/tanf(fov*pi/360);
+ float proj[16]={t/aspect,0,0,0, 0,t,0,0, 0,0,(fr+nr)/(nr-fr),-1, 0,0,2*fr*nr/(nr-fr),0};
+ mulMat(proj,view,VP);invMat(VP,IVP);eyePos=eye;eyeDir=f;}
 void axes(bool active){
  float t=active?(heading+edgeTurn+(!classic&&lens.parallax?glide.x*4.4f*lens.amount:0))*pi/180:0;
  cs=cosf(t);sn=sinf(t);
@@ -56,8 +88,13 @@ V worldXY(V v){return {cs*v.x-sn*v.y,sn*v.x+cs*v.y,v.z};}
 V projectXY(V v){V p=localXY(v);return {p.x,p.y-slope*p.z};}
 V cam;float cw=20,ch=14,clockT=0,beat=0;bool fx=true,overview=false;
 float eyeDepth(V p){return ((p.y-cam.y)*slope+p.z)*scaleY;}
-V screenPoint(V v){V p=localXY(v);float w=max(.03f,1-invDist*eyeDepth(p));return {(p.x-cam.x)/w,(p.y-slope*p.z-cam.y)/w};}
+V screenPoint(V v){if(fpsView){float c[4];clipOf(v,c);if(c[3]<.05f)return {1e4f,1e4f};return {c[0]/c[3]*cw,-c[1]/c[3]*ch};}
+ V p=localXY(v);float w=max(.03f,1-invDist*eyeDepth(p));return {(p.x-cam.x)/w,(p.y-slope*p.z-cam.y)/w};}
 V planePoint(float x,float y,float z){
+ if(fpsView){float a[4],b[4],nx=x/cw,ny=-y/ch;
+ for(int w=0;w<4;w++){a[w]=IVP[w]*nx+IVP[4+w]*ny-IVP[8+w]+IVP[12+w];b[w]=IVP[w]*nx+IVP[4+w]*ny+IVP[8+w]+IVP[12+w];}
+ V n0={a[0]/a[3],a[1]/a[3],a[2]/a[3]},f0={b[0]/b[3],b[1]/b[3],b[2]/b[3]};
+ float t=abs(n0.z-f0.z)<1e-5f?60.f:(n0.z-z)/(n0.z-f0.z);if(t<0)t=60;return n0+(f0-n0)*min(t,1.f);}
  float w=(1-invDist*scaleY*z*(1+slope*slope))/max(.02f,1+invDist*scaleY*slope*y);
  return worldXY({cam.x+x*w,cam.y+y*w+slope*z,z});}
 const int cyan=0x46fff2,pink=0xff2475,gold=0xffbd54,ink=0x151425,steel=0x9295ae,ivory=0xfff3d9;
@@ -69,7 +106,7 @@ A(PFNGLUSEPROGRAMPROC,UseProgram) A(PFNGLGETUNIFORMLOCATIONPROC,GetUniformLocati
 A(PFNGLGENBUFFERSPROC,GenBuffers) A(PFNGLBINDBUFFERPROC,BindBuffer) A(PFNGLBUFFERDATAPROC,BufferData) \
 A(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) A(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) \
 A(PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXPROC,DrawElementsInstancedBaseVertex) A(PFNGLGENERATEMIPMAPPROC,GenerateMipmap) A(PFNGLVERTEXATTRIBDIVISORPROC,VertexAttribDivisor) A(PFNGLDRAWARRAYSINSTANCEDPROC,DrawArraysInstanced) \
-A(PFNGLACTIVETEXTUREPROC,ActiveTexture) A(PFNGLUNIFORM1IPROC,Uniform1i) A(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) A(PFNGLBINDFRAMEBUFFERPROC,BindFramebuffer) A(PFNGLFRAMEBUFFERTEXTURE2DPROC,FramebufferTexture2D) A(PFNGLCHECKFRAMEBUFFERSTATUSPROC,CheckFramebufferStatus) A(PFNGLGENVERTEXARRAYSPROC,GenVertexArrays) A(PFNGLBINDVERTEXARRAYPROC,BindVertexArray)
+A(PFNGLACTIVETEXTUREPROC,ActiveTexture) A(PFNGLUNIFORM1IPROC,Uniform1i) A(PFNGLUNIFORMMATRIX4FVPROC,UniformMatrix4fv) A(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) A(PFNGLBINDFRAMEBUFFERPROC,BindFramebuffer) A(PFNGLFRAMEBUFFERTEXTURE2DPROC,FramebufferTexture2D) A(PFNGLCHECKFRAMEBUFFERSTATUSPROC,CheckFramebufferStatus) A(PFNGLGENVERTEXARRAYSPROC,GenVertexArrays) A(PFNGLBINDVERTEXARRAYPROC,BindVertexArray)
 #define DECL(t,n) t n;
 API_LIST(DECL)
 GLuint shader(GLenum type,const char* src){
@@ -371,7 +408,7 @@ GLuint reliefTex,maskTex,maskFBO,maskP;V djOrigin;
 int djFrame=-1;
 GLuint blurP,colorGrab;int colorW=0,colorH=0;
 void focusPass(){
- if(!playView||classic||lens.blur<.005f||overview)return;
+ if(!playView||classic||lens.blur<.005f||overview||fpsView)return;
  ActiveTexture(GL_TEXTURE0);
  if(!(lights&2))copySceneDepth();
  glBindTexture(GL_TEXTURE_2D,viewDepth);
@@ -436,11 +473,15 @@ void setup(){
 out vec2 uv;
 void main(){uv=vec2(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1);gl_Position=vec4(uv,0,1);})",
 (string("#version 330\n")+shadowCode+R"(
-in vec2 uv;out vec4 frag;uniform vec4 lensA,lensB;uniform vec4 orbit;uniform vec4 view,clk;uniform int deep;uniform sampler2D armor,terrainTex;uniform int reliefOn;uniform int iced;
+uniform mat4 ivp;uniform int fp;in vec2 uv;out vec4 frag;uniform vec4 lensA,lensB;uniform vec4 orbit;uniform vec4 view,clk;uniform int deep;uniform sampler2D armor,terrainTex;uniform int reliefOn;uniform int iced;
 float hash(vec2 p){vec3 k=fract(p.xyx*.1031);k+=dot(k,k.yzx+33.33);return fract((k.x+k.y)*k.z);}
 void main(){
  float pw=1.+lensA.x*orbit.w*orbit.z*uv.y*view.w;
  vec2 p=mat2(orbit.x,orbit.y,-orbit.y,orbit.x)*(view.xy+uv*view.zw/max(.03,pw));float t=clk.x;
+ if(fp!=0){vec4 n0=ivp*vec4(uv,-1.,1.),f0=ivp*vec4(uv,1.,1.);n0/=n0.w;f0/=f0.w;
+ if(n0.z<=f0.z+1e-5){frag=vec4(.016,.011,.028,1.);return;}
+ p=mix(n0.xy,f0.xy,n0.z/(n0.z-f0.z));
+ if(max(abs(p.x)-38.,abs(p.y)-30.)>0.){frag=vec4(.016,.011,.028,1.);return;}}
  vec2 tile=abs(fract(p*.5)-.5)*2.;float edge=min(tile.x,tile.y);
  float grain=hash(floor(p*45.));float wet=hash(floor(p*.5+.5));
  float sm=sin(p.x*2.+p.y*.45)+sin(p.y*6.+p.x*1.7);
@@ -522,7 +563,7 @@ mat3x4 skinPose(vec3 q,float code){
  if(w>0.)m=m*(1.-w)+joint(r,row)*w;
  return m;
 }
-uniform int deep;layout(location=9)in vec3 fit;flat out float paintMark;flat out vec3 root;uniform vec4 lensA,lensB;uniform vec4 orbit;uniform vec4 view,clk,sun,origin;flat out float fade;flat out int actor;out vec3 world;out vec3 localPos;flat out float fabric;out vec3 col;out vec2 uv;flat out float mode;
+uniform mat4 vp;uniform int fp;uniform int deep;layout(location=9)in vec3 fit;flat out float paintMark;flat out vec3 root;uniform vec4 lensA,lensB;uniform vec4 orbit;uniform vec4 view,clk,sun,origin;flat out float fade;flat out int actor;out vec3 world;out vec3 localPos;flat out float fabric;out vec3 col;out vec2 uv;flat out float mode;
 void main(){
  vec3 w=o+mat3(a,b,c)*pos;w.z+=(rest.x>0.?fit.y:fit.x)*(1.-smoothstep(1900.,8600.,rest.y));vec3 sn;root=o;paintMark=fit.z;
  if(tint.w==-8.)w=pos.y<0.?(pos.x<0.?o:a):(pos.x<0.?b:c);
@@ -530,6 +571,7 @@ void main(){
  vec2 q=mat2(orbit.x,-orbit.y,orbit.y,orbit.x)*w.xy;
  float dep=(orbit.z*(q.y-view.y)+w.z)*orbit.w;
  gl_Position=vec4((q-vec2(0.,w.z*orbit.z)-view.xy)/view.zw,-dep/300.,1.-lensA.x*dep);
+ if(fp!=0)gl_Position=vp*vec4(w,1.);
  if(revealDJ!=0)gl_Position.z-=.54/300.;
  localPos=pos;mode=tint.w<=-1000.?0.:tint.w;
  if(mode>=100.){mode-=100.;if(deep==0)gl_Position.z-=1.05/300.;}
@@ -756,7 +798,7 @@ void spot(V p,float r,int col,float amp=.65){add(4,p,X*r,Y*r,Z,col,3+amp);}
 void ring(V p,float r,int col,float amp=.8){add(4,p,X*r,Y*r,Z,col,5+amp);}
 void glowLine(V a,V b,float r,int col,float alpha){
  V d=(b-a)*.5f,l=worldXY(projectXY(d));add(5,(a+b)*.5f,d,cross(Z,l).unit()*r,Z,col,7+alpha);}
-bool visible(V p,float pad=2){V q=screenPoint(p);return abs(q.x)<cw+pad*1.8f&&abs(q.y)<ch+pad*1.8f;}
+bool visible(V p,float pad=2){if(fpsView){float c[4];clipOf(p,c);return c[3]>-pad&&abs(c[0])<c[3]*1.15f+pad*2.5f&&abs(c[1])<c[3]*1.15f+pad*2.5f;}V q=screenPoint(p);return abs(q.x)<cw+pad*1.8f&&abs(q.y)<ch+pad*1.8f;}
 void crown(V p){
  for(int j:{-1,1}){
  V a=p+Z*2.25f-worldXY(Y)*(1.f-scaleY*slope),b;
@@ -795,7 +837,9 @@ void paint(){
  glViewport(0,0,width,height);glDepthMask(1);glClear(GL_DEPTH_BUFFER_BIT);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);
  glBindTexture(GL_TEXTURE_2D,lightDepth);
  for(auto p:{floorP,modelP}){UseProgram(p);lampUniforms(p);
- bool enabled=playView&&!classic;
+ bool enabled=playView&&!classic&&!fpsView;
+ Uniform1i(GetUniformLocation(p,"fp"),fpsView);
+ UniformMatrix4fv(GetUniformLocation(p,p==floorP?"ivp":"vp"),1,GL_FALSE,p==floorP?IVP:VP);
  Uniform4f(GetUniformLocation(p,"lensA"),invDist,enabled?lens.mist:0,enabled?lens.dark:0,enabled?lens.rim:0);
  Uniform4f(GetUniformLocation(p,"lensB"),enabled&&lens.shadow?1:0,focusDepth,cam.y,enabled?1:0);
  Uniform1i(GetUniformLocation(p,"djMap"),5);
@@ -804,7 +848,7 @@ void paint(){
  Uniform4f(GetUniformLocation(p,"clk"),clockT,beat,fx?1:.15,metalFloor?1:0);if(p==floorP)Uniform1i(GetUniformLocation(p,"armor"),2);
  if(p==floorP)glDrawArrays(GL_TRIANGLES,0,3);}
  for(int k:{0,1,2,3,6,7,8,9,10,4,5}){
- if(k==4)peoplePass(true);if(k==4&&(lights&2))ambient();
+ if(k==4)peoplePass(true);if(k==4&&(lights&2)&&!fpsView)ambient();
  if((k>=1&&k<=3)||k>=6){glEnable(GL_DEPTH_TEST);glDepthMask(1);glDisable(GL_BLEND);}
  else{glDepthMask(0);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,k?GL_ONE:GL_ONE_MINUS_SRC_ALPHA);
  if(k==4)glEnable(GL_DEPTH_TEST);else glDisable(GL_DEPTH_TEST);}
@@ -1358,7 +1402,8 @@ void reset(Stage s){edgeCells.clear();fill(begin(queuedCell),end(queuedCell),fal
  if(s==BENCH){benchW=width;benchH=height;benchFX=fx;hero.y=-10;
  for(int i=0;i<1000;i++){Body b;b.g={{rnd(-16,16),rnd(-19,0)}, {},int(rng()%10),rnd(0,6),rnd(0,6),1};land(b);}}
 }
-V walk(){return worldXY(V{float(keys['D']-keys['A']),float(keys['S']-keys['W'])}).unit();}
+V walk(){if(fpsView){V f=dir(lookYaw),r={-sinf(lookYaw),cosf(lookYaw),0};return (r*float(keys['D']-keys['A'])+f*float(keys['W']-keys['S'])).unit();}
+ return worldXY(V{float(keys['D']-keys['A']),float(keys['S']-keys['W'])}).unit();}
 void bound(V& p){p.x=clamp(p.x,-31.6f,31.6f);p.y=clamp(p.y,-22.4f,22.6f);}
 // Short original synth cues. Separate voices leave the looping beat uninterrupted.
 struct Voice {HWAVEOUT out=nullptr;WAVEHDR h={};short buf[24000]={};};
@@ -1578,6 +1623,12 @@ void step(float dt){
  if(projected.len()<score){score=projected.len();target.z=u.z;}}
  target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,target.z);
  }
+ if(fpsView){
+ float hit=45;
+ for(float t=.5f;t<45;t+=.35f){V q=eyePos+eyeDir*t;if(q.z<pathHeight(q)){hit=t;break;}}
+ for(auto& e:guests){V c=e.p+Z*(standing(e)+1);V d=c-eyePos;float t=d.x*eyeDir.x+d.y*eyeDir.y+d.z*eyeDir.z;
+ if(t>.3f&&t<hit&&(d-eyeDir*t).len()<.8f)hit=t;}
+ target=eyePos+eyeDir*hit;}
  if(autoFire&&!held){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
  V delta=target-hand;aim=atan2f(delta.y,delta.x);
  if((held||(autoFire&&best<(stage==RIDGE?8.4f:26.f)))&&fireCD<=0&&stage!=BENCH){
@@ -2142,6 +2193,16 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  float k=tanf(lens.fov*pi/360)/(ch*scaleY);
  invDist=min(k,.54f/max(1.f,focusDepth+2.f));
  }}
+ fpsView=camMode>0&&playView&&!overview&&(runMode()||stage==CLUB);
+ if(fpsView){
+ invDist=0;
+ V look={cosf(lookPitch)*cosf(lookYaw),cosf(lookPitch)*sinf(lookYaw),sinf(lookPitch)};
+ V flat=dir(lookYaw),right={-sinf(lookYaw),cosf(lookYaw),0};
+ V eye=camMode==2?hero+Z*(foot+2.05f)+flat*.22f:hero+Z*(foot+1.9f)-look*3.9f+right*1.55f+Z*.3f;
+ eye.z=max(eye.z,pathHeight(eye)+.6f);
+ buildView(eye,look,camMode==2?80.f:68.f,float(width)/height);
+ V h=localXY(hero);cam={h.x,h.y};cw=ch=30;
+ }
  if(!lab)decor();
  updateSurface();
  for(auto& c:terrain)if(c.layers&&visible(c.top.g.p,2.f+c.h*slope))pile(c);
@@ -2167,7 +2228,7 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  if(ice>0){V base=g.p+Z*(standing(g)+.06f);
  for(int j=0;j<4;j++){V a=base+dir(j*1.57f)*.41f;
  add(3,a+Z*.44f,X*.18f,Y*.19f,Z*(.56f+.16f*(j%2)),j%2?0x4599db:0x91eaff,2);}}}
- if(!lab)person(hero+Z*foot,aim,10,sinf(clockT*14)*heroSpeed/7.6f,0,0,false,true);
+ if(!lab&&!(fpsView&&camMode==2))person(hero+Z*foot,aim,10,sinf(clockT*14)*heroSpeed/7.6f,0,0,false,true);
  drawFX();
  for(auto& s:shots){if(s.id<3){
  V d=s.v.unit();rod(s.p-d*.21f,s.p,.051f,0xbc9151,2,3);
@@ -2182,7 +2243,13 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  for(int i=-4;i<=4;i++)box(p+Y*(i*.71f)+Z*2.54,.44,.105,.036,steel,2);
  for(int j=-3;j<=3;j++){V q=p+X+Y*j+Z*.32;ball(q,.72,.72,.31,steel,2);rod(q,q+dir(clockT*14)*.71,.088,cyan,1);}
  spot(p+Z*2.8,2,gold,beat);}
- if(stage!=MENU&&!lab)crown(hero+Z*foot);
+ if(stage!=MENU&&!lab&&!(fpsView&&camMode==2))crown(hero+Z*foot);
+ if(fpsView&&camMode==2){
+ V r={-sinf(lookYaw),cosf(lookYaw),0},u=cross(eyeDir,r).unit();if(u.z<0)u=u*-1;
+ float kick=sat(1-fireCD*6);V g=eyePos+eyeDir*(.40f-.035f*(1-kick))+r*.16f-u*.15f;
+ add(1,g,eyeDir*.15f,r*.022f,u*.028f,0x242231,2);
+ add(1,g-eyeDir*.07f-u*.05f,eyeDir*.025f,r*.019f,u*.05f,0x1a1824,2);
+ add(1,g+eyeDir*.13f+u*.03f,eyeDir*.02f,r*.006f,u*.006f,kits[gun].color,1);}
  if(lab&&sideView){
  // The GPU palette transforms positions and normals directly into world space.
  // Rotate its y/z rows as well as the platform for the profile camera.
@@ -2349,7 +2416,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.21",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.22",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2361,12 +2428,16 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.21":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.22":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
+bool panel();
 void hud(){
  glMatrixMode(GL_PROJECTION);glLoadIdentity();glOrtho(0,width/sz,height/sz,0,-1,1);glMatrixMode(GL_MODELVIEW);glLoadIdentity();
  float w=width/sz,h=height/sz;
  if(choosing){showChoice(w,h);return;}
+ if(hudOff&&!panel()&&!showroom&&stage!=BENCH){
+ if(runMode())lootLabels(w,h);
+ float x=mouseX*w,y=mouseY*h;rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);return;}
  if(runMode()&&!pauseGame)lootLabels(w,h);
  if(!showroom){rect(w-347,151,328,67,ink,.85);
  txt(w-332,175,L"H   Тени    "+shadowLabel(),lights?cyan:gold,3);
@@ -2413,7 +2484,7 @@ void hud(){
  rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?labels[i]:i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.21    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.22    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2450,14 +2521,14 @@ void hud(){
  txt(mid-182,99,(waveAge>=26?L"Перерыв   ":L"")+wstring(L"N   Смена стороны    Касаний ")+n(contacts),ivory,3);
  rect(mid-201,113,402*waveAge/waveDuration,3,pink);
  }
- if(runMode()){rect(w-347,118,328,30,ink,.77);txt(w-332,139,autoEdge?L"F6   Поворот у края   ВКЛ":L"F6   Поворот у края   ВЫКЛ",ivory,3);}
+ if(runMode()){rect(w-347,118,328,30,ink,.77);txt(w-332,139,autoEdge?L"F8   Поворот у края   ВКЛ":L"F8   Поворот у края   ВЫКЛ",ivory,3);}
  if(cleanX<36){rect(w*.5f-174,127,348,34,ink,.84);txt(w*.5f-161,150,L"Вал  "+n(pushed)+L"    Через верх  "+n(overTop),gold);}
  if(stage!=BENCH){
- if(canOrbit())drawDial(w,h);
+ if(canOrbit()&&!fpsView)drawDial(w,h);
  float x=mouseX*w,y=mouseY*h;
  if(!turning&&!overDial(x,y)&&!drawer){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}
- rect(18,h-64,min(990.f,w-36),48,ink,.84);
- txt(30,h-34,L"WASD   Бег    ЛКМ   Огонь    F   Авто    Пробел   Рывок    C   Клининг "+(cleanCD>0?dec(cleanCD):wstring(L"OK"))+L"    Tab   Обзор    Esc   Пауза",ivory,3);
+ rect(18,h-64,min(1290.f,w-36),48,ink,.84);
+ txt(30,h-34,L"WASD   Бег    ЛКМ   Огонь    F   Авто    Пробел   Рывок    C   Клининг "+(cleanCD>0?dec(cleanCD):wstring(L"OK"))+L"    Tab   Обзор    F7   Камера    F6   Скрыть всё    Esc   Пауза",ivory,3);
  // Live minimap: no entrances behind the bar.
  float rx=w-189,ry=h-190;rect(rx,ry,165,120,ink,.76);
  float mapScale=min(77.f/(34*abs(cs)+24*abs(sn)),54.f/(34*abs(sn)+24*abs(cs)));
@@ -2501,7 +2572,13 @@ void fullscreen(){
 void stopDrag(){turning=false;if(GetCapture()==win)ReleaseCapture();}
 void action(int k){
  if(canOrbit()&&!turning){
- if(k==VK_F6){autoEdge=!autoEdge;return;}
+ if(k==VK_F6){hudOff=!hudOff;return;}
+ if(k==VK_F8){autoEdge=!autoEdge;return;}
+ if(k==VK_F7&&!panel()&&!lab&&!showroom&&(runMode()||stage==CLUB)){
+ if(camMode==0){lookYaw=aim;lookPitch=-.12f;}
+ camMode=(camMode+1)%3;overview=false;
+ if(camMode){POINT c={width/2,height/2};ClientToScreen(win,&c);SetCursorPos(c.x,c.y);mouseX=mouseY=.5f;}
+ return;}
  if(k==VK_F5&&runMode()){crowdStop=!crowdStop;return;}
  if(k==VK_F2||(drawer&&k==VK_ESCAPE)){drawer=!drawer;held=false;dragLens=-1;if(GetCapture()==win)ReleaseCapture();return;}
  if(k==VK_F3){classic=false;toggleMotion();return;}
@@ -2574,6 +2651,11 @@ LRESULT CALLBACK wnd(HWND w,UINT m,WPARAM k,LPARAM l){
  case WM_MOUSEMOVE:case WM_LBUTTONDOWN:{
  int px=short(LOWORD(l)),py=short(HIWORD(l));
  mouseX=px/float(width);mouseY=py/float(height);
+ if(fpsView&&!turning&&!panel()&&!choosing&&!drawer&&GetForegroundWindow()==w){
+ int cx=width/2,cy=height/2;
+ if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f;lookPitch=clamp(lookPitch-(py-cy)*.0024f,-1.3f,1.f);
+ POINT c={cx,cy};ClientToScreen(w,&c);SetCursorPos(c.x,c.y);}
+ mouseX=mouseY=.5f;if(m==WM_LBUTTONDOWN)held=true;return 0;}
  if(turning){
  heading=fmodf(heading+(px-grabX)*.65f/sz+3600,360.f);
  elevation=clamp(elevation-(py-grabY)*.32f/sz,25.f,88.f);
@@ -2610,7 +2692,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.21   /   Momentum",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.22   /   Viewpoint",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -2658,6 +2740,25 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  if(mask[i]){actors++;changed+=d>0;}else bg+=d>3;}
  log<<"sharp pixels "<<actors<<" changed "<<changed<<" background changes "<<bg<<" GL "<<glGetError()<<endl;
  return actors<100||changed||bg<100?105:0;}
+ if(testing&&strstr(args,"--testviews")){
+ // Camera modes: top, shoulder, first person; F6 hides the HUD; W walks along the view.
+ beginMode(RIDGE);autoFire=true;
+ for(int i=0;i<120*14;i++)step(1.f/120);
+ render();hud();snap("view_top.bmp");
+ action(VK_F7);if(camMode!=1)return 81;
+ for(int i=0;i<3;i++)step(1.f/120);render();hud();snap("view_shoulder.bmp");
+ action(VK_F7);if(camMode!=2)return 82;
+ render();hud();snap("view_first.bmp");
+ lookPitch=-.35f;render();hud();snap("view_first_down.bmp");lookPitch=-.1f;
+ action(VK_F6);if(!hudOff)return 83;render();hud();snap("view_first_clean.bmp");
+ lookYaw+=pi*.5f;render();hud();snap("view_first_turn.bmp");
+ action(VK_F7);action(VK_F7);if(camMode!=1)return 84;render();hud();snap("view_shoulder_clean.bmp");
+ action(VK_F6);action(VK_F7);action(VK_F7);if(camMode!=0||hudOff)return 85;
+ action(VK_F7);action(VK_F7);
+ V start=hero;crowdStop=true;guests.clear();lookYaw=.7f;keys['W']=true;for(int i=0;i<60;i++)step(1.f/120);keys['W']=false;
+ V moved=hero-start;float along=(moved.x*cosf(.7f)+moved.y*sinf(.7f))/max(.001f,moved.len());
+ log<<"walk along view "<<along<<" dist "<<moved.len()<<" gl "<<glGetError()<<endl;
+ return along<.95f?86:0;}
  if(testing&&strstr(args,"--teststop")){
  for(Stage mode:{RIDGE,FIGHT}){
  beginMode(mode);guests.clear();hero={};autoFire=false;aim=0;spawnCD=0;inv=0;
