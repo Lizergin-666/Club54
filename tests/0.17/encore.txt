@@ -1,0 +1,9 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+WAV 13
+level 2 time 7.62497 kills 21 overflow 0
+level 3 time 12.4832 kills 70 overflow 0
+level 4 time 23.0831 kills 149 overflow 0
+level 5 time 47.8863 kills 274 overflow 0
+9 chests expired at 10 s
+ice thaw, sweep, blast ok 18
+allocated 24 GL 0

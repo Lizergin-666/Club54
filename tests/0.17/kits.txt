@@ -1,0 +1,9 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+slot 1 first 7 kills 1 lateral 1.92898 lift 0 stains 1 GL 0
+slot 2 first 6 kills 1 lateral 0.153358 lift 0 stains 1 GL 0
+slot 3 first 8 kills 6 lateral 8.5351 lift 1.91916 stains 6 GL 0
+slot 4 first 13 kills 10 lateral 9.77539 lift 7.00342 stains 10 GL 0
+slot 5 first 9 kills 1 lateral 0.153356 lift 0 stains 1 GL 0
+slot 6 first 11 kills 6 lateral 9.48595 lift 7.00384 stains 6 GL 0
+fragments 64
+fragments 64 sprays 160 decals 0

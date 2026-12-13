@@ -1,0 +1,2 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+24 orientations OK, drag, freeze, reset, 25..88 OK GL 0

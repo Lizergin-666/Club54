@@ -1,0 +1,6 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+left peak 5.34538 kills 226 contacts 0
+rig peak=26 current=13 ms=0.440586
+wave=3 right=1 peak=8.82639 climb=1 hero=5.16919 buried=361 kills=486 GL=0
+stress peak=36.1355 buried=2499
+swept=0
