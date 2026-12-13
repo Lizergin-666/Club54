@@ -1,0 +1,47 @@
+"""Cut game sounds from Sonniss GDC files (royalty-free, see audio/SOURCES.md).
+Download the sources with tools/pick_sonniss.py, then:
+  py -3 -I tools/make_sounds.py <folder with downloaded wavs>
+Writes audio/*.wav: mono, 44.1 kHz, 16-bit, at most 3 s (the engine limit)."""
+import sys, glob, subprocess, wave, numpy as np
+from pathlib import Path
+SR = 44100
+OUT = Path(__file__).resolve().parents[1] / 'audio'
+# slot file: (source name part, start s, end s, peak)
+CUTS = {
+    'snap':    ('Pistol_Luger_Shot_X5',        0.00, 0.95, .92),  # pistol
+    'drive':   ('AK47_catacombs',              0.44, 0.71, .90),  # AK, one shot of the burst
+    'slam':    ('Saiga 12',                    0.10, 1.70, .95),  # shotgun
+    'launch':  ('Rocket Launcher - Shot - 04', 0.00, 2.40, .90),  # RPG
+    'ion':     ('PM_SFG_VOL1_WEAPON_4_4',      0.00, 0.90, .80),  # plasma
+    'flare':   ('flare_shot_explosion_003',    0.00, 2.10, .88),  # flare launcher
+    'burst':   ('Realistic Explosion 15',      0.00, 2.36, .97),  # explosion
+    'impact0': ('Punch_Spurt Blood',           0.01, 0.50, .62),  # bullet hits flesh
+    'impact1': ('GORESplt_Gore',               0.05, 0.60, .58),
+    'impact2': ('gore impact blood squirt',    0.11, 0.55, .62),
+    'hit':     ('Punch_Spurt Blood',           0.01, 0.30, .50),
+    'voice0':  ('Grunt_Pain_Male',             0.03, 0.46, .55),  # guests: pain / death
+    'voice1':  ('Scream_Frightened_Male',      0.10, 0.95, .50),
+    'voice2':  ('Dying High Grunt',            0.02, 1.40, .52),
+    'voice3':  ('Gasp_Quick_Female',           0.03, 0.29, .55),
+    'level':   ('Power Up Bright Positive',    0.12, 1.52, .60),
+    'choose':  ('Accept Boing Crunch',         0.00, 0.97, .50),
+    'pickup':  ('Ting Coins',                  0.07, 1.10, .50),
+    'ice':     ('Skill Freeze Whoosh',         0.10, 2.50, .70),
+    'sweep':   ('Robot Motor Dark Thump',      0.14, 1.04, .65),  # cleaning machine
+}
+src = sys.argv[1]
+files = glob.glob(src + '/**/*.wav', recursive=True)
+OUT.mkdir(exist_ok=True)
+for slot, (part, a, b, peak) in CUTS.items():
+    f = [p for p in files if part in p][0]
+    raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', f, '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True).stdout
+    x = np.frombuffer(raw, np.float32)[int(a * SR):int(b * SR)].astype(np.float64)
+    x -= x.mean()
+    n = len(x); fade_in = min(n, int(.003 * SR)); fade_out = min(n, int(max(.04, .25 * (b - a)) * SR))
+    x[:fade_in] *= np.linspace(0, 1, fade_in)
+    x[-fade_out:] *= np.linspace(1, 0, fade_out) ** 2
+    x *= peak / max(1e-6, np.abs(x).max())
+    with wave.open(str(OUT / f'{slot}.wav'), 'wb') as w:
+        w.setparams((1, 2, SR, 0, 'NONE', 'NONE'))
+        w.writeframes((x * 32767).astype('<i2').tobytes())
+    print(f'{slot:8s} {n / SR:5.2f}s  <- {Path(f).name}')
