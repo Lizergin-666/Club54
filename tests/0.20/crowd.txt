@@ -1,0 +1,5 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+range 1 impulse 4.9 vertical 0.86242
+range 6 impulse 3.6937 vertical 1.21273
+range 11 impulse 1.69 vertical 0.320965
+burst impacts 1 reactions 1

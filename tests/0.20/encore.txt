@@ -1,0 +1,9 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+WAV 20
+level 2 time 7.91663 kills 21 overflow 0
+level 3 time 17.9165 kills 70 overflow 0
+level 4 time 28.8496 kills 148 overflow 0
+End of progression probe: kills 182 HP -4 seconds 34.2334
+9 badges expired at 10 s
+ice thaw, sweep, blast ok 18
+allocated 24 GL 0

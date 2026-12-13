@@ -1,0 +1,4 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+48 camera poses inverse error 4.76837e-06 peak 3.9532
+yaw sine 0.0382025
+off 0 gl 0

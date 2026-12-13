@@ -1,0 +1,2 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+layers=21 moved=0 defaultDrift=0 softMaxStep=0.00500219 GL=0

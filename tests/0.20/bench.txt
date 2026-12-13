@@ -1,0 +1,6 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+267 frames, 28.1057 fps, p99=62.6027 ms
+183 frames, 18.3152 fps, p99=90.9508 ms
+155 frames, 15.4275 fps, p99=98.6053 ms
+physics CPU per active tick 0.998241 ms peakLive 42
+mean 20.4818 p99 93.6301 err=0

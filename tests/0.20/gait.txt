@@ -1,0 +1,8 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+mode 0 stride 1.03097 clearance 0.20703
+mode 1 stride 0.800107 clearance 0.142843
+mode 2 stride 0.126087 clearance 0.138914
+mode 3 stride 0.0622511 clearance 0.138914
+mode 4 stride 0.742861 clearance 0.421249
+mode 5 stride 1.121 clearance 0.20703
+default parallax 0 gl 0

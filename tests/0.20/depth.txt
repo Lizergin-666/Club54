@@ -1,0 +1,11 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+0 deep 0 core 0 peak 6.77504 GL 0
+0 deep 1 core 92 peak 6.77504 GL 0
+70 deep 0 core 0 peak 6.77504 GL 0
+70 deep 1 core 92 peak 6.77504 GL 0
+180 deep 0 core 0 peak 6.77504 GL 0
+180 deep 1 core 92 peak 6.77504 GL 0
+280 deep 0 core 0 peak 6.77504 GL 0
+280 deep 1 core 92 peak 6.77504 GL 0
+depth probes rear blocked 13/13 front blocked 0/13
+pickup occlusion 1 front 0

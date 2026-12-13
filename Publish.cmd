@@ -18,11 +18,11 @@ if /i not "%target%"=="https://github.com/Lizergin-666/Club54.git" goto wrong
 echo Репозиторий Club54 найден. >> "%log%"
 echo Отправляю проект на GitHub. Оставьте окно открытым до появления результата.
 echo Если откроется GitHub, подтвердите вход в браузере.
-git -c safe.directory="%project%" -c http.version=HTTP/1.1 -c http.postBuffer=157286400 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=120 push --atomic origin main refs/tags/v0.18.0 refs/tags/v0.19.0 >> "%log%" 2>&1
+git -c safe.directory="%project%" -c http.version=HTTP/1.1 -c http.postBuffer=157286400 -c http.lowSpeedLimit=512 -c http.lowSpeedTime=120 push --atomic origin main refs/tags/v0.19.0 refs/tags/v0.20.0 >> "%log%" 2>&1
 if errorlevel 1 goto fail
-git -c safe.directory="%project%" ls-remote origin refs/heads/main refs/tags/v0.18.0 refs/tags/v0.19.0 > ".git\club54-refs.txt" 2>> "%log%"
+git -c safe.directory="%project%" ls-remote origin refs/heads/main refs/tags/v0.19.0 refs/tags/v0.20.0 > ".git\club54-refs.txt" 2>> "%log%"
 if errorlevel 1 goto fail
-for %%r in (refs/heads/main refs/tags/v0.18.0 refs/tags/v0.19.0) do (
+for %%r in (refs/heads/main refs/tags/v0.19.0 refs/tags/v0.20.0) do (
   call :verify %%r
   if errorlevel 1 goto fail
 )
