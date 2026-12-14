@@ -45,8 +45,9 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;
-float topZoom=1,chaseDist=9;V camPan;bool camLocked=false;
+float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;double slotFlash=0;std::wstring slotNote;wstring slotLabel(int);int slotsOpen=0;// 1 save, 2 load
+constexpr int SLOTS=5;
+float heapLOD=9,topZoom=1,chaseDist=9,shoulderDist=3.9f,fpFov=80;V camPan;bool camLocked=false;
 bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos,muzzle,cursorHit;float mouseSens=1;
 bool hidePile=false,hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float camDist=4.5f;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
 float VP[16],IVP[16],projScale=1;V eyePos,eyeDir{1,0,0};
@@ -371,7 +372,7 @@ void loadClub(){
  glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
  GenerateMipmap(GL_TEXTURE_2D);
  glGenTextures(1,&boneTex);ActiveTexture(GL_TEXTURE3);glBindTexture(GL_TEXTURE_2D,boneTex);
- glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,30,8192,0,GL_RGBA,GL_FLOAT,nullptr);
+ glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,30,16384,0,GL_RGBA,GL_FLOAT,nullptr);
  for(auto k:{GL_TEXTURE_MIN_FILTER,GL_TEXTURE_MAG_FILTER})glTexParameteri(GL_TEXTURE_2D,k,GL_NEAREST);
  ActiveTexture(GL_TEXTURE0);
 }
@@ -386,6 +387,10 @@ void peoplePass(bool mainView){
  BindBuffer(GL_ARRAY_BUFFER,ib);BufferData(GL_ARRAY_BUFFER,v.size()*sizeof(Inst),v.data(),GL_STREAM_DRAW);
  // Frame 138 is the pile rig. Only visible living fragments bypass focus blur.
  if(mainView)glStencilFunc(GL_ALWAYS,i==138?0:1,1);
+ // Shadow LOD: corpses cast their shadow with the coarse mesh.
+ int di=int(&d-dancers);
+ if(!mainView&&i==138&&farLOD&&(di==2||di==3)){auto& c=dancers[di+2];BindVertexArray(c.va);BindBuffer(GL_ARRAY_BUFFER,ib);
+ DrawElementsInstancedBaseVertex(GL_TRIANGLES,c.ni,GL_UNSIGNED_SHORT,0,v.size(),i*c.nv);BindVertexArray(d.va);continue;}
  DrawElementsInstancedBaseVertex(GL_TRIANGLES,d.ni,GL_UNSIGNED_SHORT,0,v.size(),i*d.nv);
  }
  }
@@ -710,6 +715,7 @@ void main(){
  vec3 n=normalize(cross(dFdx(world),dFdy(world)));float g=1.-abs(dot(n,normalize(eyeW.xyz-world)));
  if(actor==2)albedo*=1.-.42*smoothstep(.55,.97,g);
  else{albedo+=vec3(.16,.22,.30)*smoothstep(.45,.82,g)*(1.-smoothstep(.86,.98,g));albedo*=1.-.6*smoothstep(.86,.98,g);}}
+ vec3 freshCol=albedo;
  if(reliefOn==1&&actor==2){
  vec4 hill=texture(terrainTex,(world.xy+vec2(36,27))/vec2(73.6,54.4));
  float mass=smoothstep(.06,1.30,hill.r);
@@ -748,6 +754,7 @@ void main(){
  albedo+=vec3(.61,.41,.19)*lensA.w*edgeGlow*(.32+.68*key);
  albedo*=1.-.28*mass*(1.-smoothstep(.0,.95,world.z));
  }
+ albedo=mix(freshCol,albedo,clamp(fade/.42,0.,1.));
  }else if(reliefOn==1&&actor==1){
  albedo*=.96;
  }else if(reliefOn==1&&actor==3)albedo=albedo*1.16+vec3(.045,.06,.055);
@@ -933,7 +940,7 @@ constexpr Kit kits[]={
  {L"Плазма",0x36ffe8,.145f,30,1.1f,.22f},
  {L"Ракетница",0xf45bff,.74f,24,1.36f,.165f}};
 bool explosive(int id){return id==3||id==5;}
-struct Shot{V p,v;float ttl;int color,id;float travel;shared_ptr<int> left{};V from{};};
+struct Shot{V p,v;float ttl;int color,id;float travel;shared_ptr<int> left{};V from{};bool buried=false;};
 struct DropFX{V p,v;float ttl,size,angle;int color;bool chunk;};
 struct Stain{V p;float age,size,angle;int color;};
 struct Nova{V p;float age,radius;int color;};
@@ -1180,10 +1187,13 @@ int bodyFrame(const Guest& g){
  int start=g.crouched?168:(g.type%3==0?118:90);
  int n=g.crouched?32:(g.type%3==0?20:28);
  return start+int(fmodf(g.phase+abs(g.seed)*.31f,1.f)*n)%n;}
+int rigFull=0,rigCoarse=0;
 void rigMesh(const Skeleton& sk,int look,int cloth,float fade=0){
  int sex=femaleLook(look),row=boneRows.size()/120;
- if(row>=8192)return;
- auto& mesh=dancers[sex+(lab?0:2)];
+ if(row>=16384)return;
+ // Distance LOD for corpses: the coarse crowd mesh (150 vertices instead of 892) away from the view centre.
+ bool coarse=farLOD&&!lab&&playView&&(fpsView?(sk.x[0]-eyePos).len()>heapLOD*1.4f:(sk.x[0]-hero).len()>heapLOD*topZoom);
+ auto& mesh=dancers[sex+(lab?0:coarse?4:2)];(coarse?rigCoarse:rigFull)++;
  auto& x=sk.x;auto& rest=mesh.anchors[138];
  V up=(x[1]-x[0]).unit(),side=(x[4]-x[3]).unit(),front=cross(side,up).unit();
  side=cross(up,front).unit();
@@ -1547,6 +1557,8 @@ void hitGuest(int j,int id,V push,int damage){
  if(guestVoices)cue(16+choice);voiceWait=.33f+.045f*(voiceVariant%3);}
  if(!dead)return;
  if(advanceRun())xp+=(e.type==0?40:20)*(100+5*ranks[7])/100;
+ // Pistol and AK: the runner keeps going a little; shotgun throws back half as hard as before.
+ if(id==0||id==1){V run=e.v;run.z=0;push=run*.9f+push*.12f;}else if(id==2)push=push*.5f;
  knock(j,push,explosive(id)?4:id==2?2:(id==1||id==4)?3:1);kills++;
  // Bonus drops are off until a new design (0.24.1); code kept for later.
  if(advanceRun()&&lootDrops&&kills>=dropAt){
@@ -1815,6 +1827,12 @@ void step(float dt){profT=Clock::now();
  if(b.id==4){burst(b.p,b.color,9);if(novas.size()<16)novas.push_back({b.p,0,1.33f,b.color});}
  if(!b.left||--*b.left==0||!gone)b.ttl=0;
  }
+ {bool inside=stage==RIDGE&&!explosive(b.id)&&b.ttl>0&&b.p.z<pathHeight(b.p)-.05f&&b.p.z>.15f;bool entered=inside&&!b.buried;b.buried=inside;
+ if(entered){
+ // Into the heap: a splash of blood; only the AK goes on through.
+ splatter(b.p+Z*.05f,V{-b.v.x,-b.v.y,0}.unit()*1.5f,false,b.id);
+ if(blood==2&&drops.size()<64)for(int q=0;q<3;q++)drops.push_back({b.p+Z*.05f,dir(noiseFX()*6.28f)*2.2f+Z*(2.5f+2*noiseFX()),1.1f,.08f,noiseFX()*6,0x7a0c1e,true});
+ if(b.id!=1)b.ttl=0;}}
  if(stage!=RIDGE&&b.id!=1&&b.ttl>0&&b.p.z<ground(b.p)){auto& c=terrain[cell(b.p)];if(c.layers){invalidate(cell(b.p));burst(b.p,gold);c.frozen.pop_back();
  if(--c.layers==0)c=Cell{};else{buried--;c.h=0;for(auto& r:c.frozen)c.h=max(c.h,r.articulated?r.rig.hi.z:r.p.z+.235f);
  auto& r=c.frozen.back();c.top.g.p=r.p;c.top.g.angle=r.yaw;c.top.g.seed=r.seed;c.top.g.type=r.type;c.top.base=r.p.z;}}b.ttl=0;}
@@ -2186,7 +2204,7 @@ void pile(Cell& c,bool surface=false){
  // keep their original colours, angles and positions even as the stack grows.
  int k=int(&c-terrain);float low=c.h;
  for(int j:{k-1,k+1,k-NX,k+NX})if(j>=0&&j<NX*NY)low=min(low,terrain[j].h);
- float cutoff=surface?c.h-.95f:low-1.7f;
+ float cutoff=surface?c.h-.95f:low-1.05f;
  for(int j=0;j<c.layers;++j){
  const auto& r=c.frozen[j];if(j+4<c.layers&&(r.articulated?r.rig.hi.z:r.p.z+.48f)<cutoff)continue;
  if(r.articulated||!mappingContact){
@@ -2440,7 +2458,7 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  invDist=0;
  V look={cosf(lookPitch)*cosf(lookYaw),cosf(lookPitch)*sinf(lookYaw),sinf(lookPitch)};
  V flat=dir(lookYaw),right={-sinf(lookYaw),cosf(lookYaw),0};
- V eye=camMode==2?hero+Z*(foot+2.05f)+flat*.22f:hero+Z*(foot+1.9f)-look*3.9f+right*1.55f+Z*.3f;
+ V eye=camMode==2?hero+Z*(foot+2.05f)+flat*.22f:hero+Z*(foot+1.9f)-look*shoulderDist+right*1.55f+Z*.3f;
  if(camMode==4){
  // Halo-like: over the hero's left side, distance on the mouse wheel; pulls in when the heap blocks.
  V target=hero+Z*(foot+1.75f);V offset=right*(-.95f)+Z*.15f;float dist=camDist;
@@ -2452,7 +2470,7 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  for(int i=1;i<=24;i++){float t=dist*i/24;V q=target-look*t;if(q.z<pathHeight(q)+.45f){dist=max(2.2f,t-.6f);break;}}
  eye=target-look*dist;}
  eye.z=max(eye.z,pathHeight(eye)+.6f);
- buildView(eye,look,camMode==2?80.f:camMode>=3?72.f:68.f,float(width)/height);
+ buildView(eye,look,camMode==2?fpFov:camMode>=3?72.f:68.f,float(width)/height);
  V h=localXY(hero);cam={h.x,h.y};cw=ch=30;
  }
  if(!lab)decor();
@@ -2542,7 +2560,8 @@ void txt(float x,float y,wstring str,int c=ivory,int f=0){
 wstring n(int q){return to_wstring(q);}
 wstring dec(double f){wchar_t b[64];swprintf(b,64,L"%.1f",f);return b;}
 wstring gpuName(){auto g=gpu.substr(0,gpu.find('/'));if(g.find("NVIDIA ")==0)g.erase(0,7);return wstring(g.begin(),g.end());}
-int rows(){return settingsOpen?5:stage==MENU?6:pauseGame?3:2;}
+double nowS(){return GetTickCount64()/1000.0;}
+int rows(){return slotsOpen?SLOTS+1:settingsOpen?5:stage==MENU?7:pauseGame?5:2;}
 wstring settingsPath(){wchar_t p[MAX_PATH];GetModuleFileNameW(nullptr,p,MAX_PATH);wstring d(p);return d.substr(0,d.find_last_of(L"\\")+1)+L"settings.cfg";}
 void loadSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"r");if(!f)return;float v;if(fscanf(f,"mouse %f",&v)==1)mouseSens=clamp(v,.25f,3.f);
  int lk;float hd,el,zm,px,py,b1,g1,s1;if(fscanf(f," cam %d %f %f %f %f %f",&lk,&hd,&el,&zm,&px,&py)==6){camLocked=lk;heading=hd;elevation=clamp(el,25.f,88.f);topZoom=clamp(zm,.5f,2.3f);camPan={clamp(px,-10.f,10.f),clamp(py,-10.f,10.f)};}
@@ -2715,7 +2734,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.30",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.31",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2727,7 +2746,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.30":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.31":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2778,13 +2797,16 @@ void hud(){
  }else{
  txt(50,232,pauseGame?L"ПАУЗА":L"СЕТ ОКОНЧЕН",pink,1);
  txt(50,279,L"Время   "+n(age)+L" с       Выбыло   "+n(kills)+L"       На ногах   "+n(guests.size()));}
- const wchar_t* labels[]={L"01     СТЕНА   /   НОВЫЙ РЕЖИМ",L"02     НАЧАТЬ СЕТ",L"03     ОСМОТР КЛУБА",L"04     ТЕСТ ГРАФИКИ   /   30 с",L"",L"06     ВЫХОД"};
+ const wchar_t* labels[]={L"01     СТЕНА   /   НОВЫЙ РЕЖИМ",L"02     НАЧАТЬ СЕТ",L"03     ОСМОТР КЛУБА",L"04     ТЕСТ ГРАФИКИ   /   30 с",L"",L"06     ЗАГРУЗИТЬ ИГРУ",L"07     ВЫХОД"};
  for(int i=0;i<rows();i++){float y=menuTop()+i*60;bool active=focus==i;
- rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,settingsOpen?(i==0?L"ЯРКОСТЬ     <   "+n(int(roundf(bright*100)))+L"%   >":i==1?L"ГАММА       <   "+n(int(roundf(gammaV*100)))+L"%   >":i==2?L"ЦВЕТ        <   "+n(int(roundf(satV*100)))+L"%   >":i==3?L"МЫШЬ        <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(L"НАЗАД")):stage!=MENU&&pauseGame?(i==0?wstring(L"ПРОДОЛЖИТЬ"):i==1?wstring(L"НАСТРОЙКИ"):wstring(L"В МЕНЮ")):stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
+ rect(50,y,slotsOpen?620:445,49,active?cyan:0x242034);txt(70,y+32,slotsOpen?(i==SLOTS?wstring(L"НАЗАД"):slotLabel(i)):settingsOpen?(i==0?L"ЯРКОСТЬ     <   "+n(int(roundf(bright*100)))+L"%   >":i==1?L"ГАММА       <   "+n(int(roundf(gammaV*100)))+L"%   >":i==2?L"ЦВЕТ        <   "+n(int(roundf(satV*100)))+L"%   >":i==3?L"МЫШЬ        <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(L"НАЗАД")):stage!=MENU&&pauseGame?(i==0?wstring(L"ПРОДОЛЖИТЬ"):i==1?wstring(L"СОХРАНИТЬ"):i==2?wstring(L"ЗАГРУЗИТЬ"):i==3?wstring(L"НАСТРОЙКИ"):wstring(L"В МЕНЮ")):stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
+ if(slotFlash>nowS())txt(50,menuTop()-18,slotNote,cyan,3);
+ else if(slotsOpen)txt(50,menuTop()-18,slotsOpen==1?L"СОХРАНИТЬ   /   выбери слот":L"ЗАГРУЗИТЬ   /   выбери слот",gold,3);
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.30    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.31    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
+ if(slotFlash>nowS())txt(640,200,slotNote,cyan,3);
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
  rect(36,53,283,8,0x44233b);rect(36,53,283*sat(hp/maxHP()),8,0xff536d);
@@ -2860,12 +2882,49 @@ void music(){
  PlaySoundA((LPCSTR)audioData.data(),nullptr,SND_MEMORY|SND_ASYNC|SND_LOOP|SND_NODEFAULT);
 }
 bool panel(){return stage==MENU||stage==END||stage==RESULT||pauseGame;}
-void beginMode(Stage s){focus=0;reset(s);for(auto& v:phase)v.clear();music();}
+void beginMode(Stage s){focus=0;slotsOpen=0;settingsOpen=false;reset(s);for(auto& v:phase)v.clear();music();}
+// ---- Save slots: saves/slotN.sav next to the exe. Settled heap, runners, ragdolls, hero, wave, progress.
+wstring slotPath(int i){wchar_t path[2048];GetModuleFileNameW(nullptr,path,2048);wstring b(path);b.resize(b.find_last_of(wchar_t(92))+1);
+ b+=testing?L"saves_test":L"saves";CreateDirectoryW(b.c_str(),nullptr);return b+L"\\slot"+to_wstring(i+1)+L".sav";}
+struct SlotHead{char magic[4]={'D','M','S','1'};int stage=0,wave=0,kills=0;float age=0;int bodies=0;SYSTEMTIME when{};};
+template<class T>void put(FILE* f,const T& v){static_assert(is_trivially_copyable<T>::value,"pod");fwrite(&v,sizeof(T),1,f);}
+template<class T>bool get(FILE* f,T& v){return fread(&v,sizeof(T),1,f)==1;}
+template<class T>void putVec(FILE* f,const vector<T>& v){int n=v.size();put(f,n);if(n)fwrite(v.data(),sizeof(T),n,f);}
+template<class T>bool getVec(FILE* f,vector<T>& v){int n=0;if(!get(f,n)||n<0||n>2000000)return false;v.resize(n);return !n||fread(v.data(),sizeof(T),n,f)==size_t(n);}
+bool slotHead(int i,SlotHead& h){FILE* f=_wfopen(slotPath(i).c_str(),L"rb");if(!f)return false;bool ok=get(f,h)&&!memcmp(h.magic,"DMS1",4);fclose(f);return ok;}
+bool canSave(){return pauseGame&&(stage==RIDGE||stage==FIGHT||stage==CLUB);}
+bool saveSlot(int i){
+ if(!canSave())return false;FILE* f=_wfopen(slotPath(i).c_str(),L"wb");if(!f)return false;
+ SlotHead h;h.stage=stage;h.wave=wave;h.kills=kills;h.age=age;int bodies=0;for(auto& c:terrain)bodies+=c.layers;h.bodies=bodies;GetLocalTime(&h.when);put(f,h);
+ put(f,hero);put(f,foot);put(f,aim);put(f,gun);put(f,hp);put(f,kills);put(f,age);put(f,clockT);put(f,wave);put(f,waveAge);put(f,peak);put(f,spawnCD);
+ put(f,autoFire);put(f,edgeTurn);put(f,trackZ);put(f,buried);put(f,countGoal);put(f,lvl);put(f,xp);put(f,ranks);put(f,dropAt);put(f,bonusIndex);put(f,camMode);put(f,crowdStop);
+ putVec(f,guests);putVec(f,falls);putVec(f,active);
+ for(auto& c:terrain){put(f,c.layers);put(f,c.h);put(f,c.top);putVec(f,c.frozen);}
+ bool ok=!ferror(f);fclose(f);return ok;}
+bool loadSlot(int i){
+ SlotHead h;if(!slotHead(i,h))return false;FILE* f=_wfopen(slotPath(i).c_str(),L"rb");if(!f)return false;get(f,h);
+ beginMode(Stage(h.stage));pauseGame=false;slotsOpen=0;settingsOpen=false;bool ok=true;
+ ok&=get(f,hero);ok&=get(f,foot);ok&=get(f,aim);ok&=get(f,gun);ok&=get(f,hp);ok&=get(f,kills);ok&=get(f,age);ok&=get(f,clockT);ok&=get(f,wave);ok&=get(f,waveAge);ok&=get(f,peak);ok&=get(f,spawnCD);
+ ok&=get(f,autoFire);ok&=get(f,edgeTurn);ok&=get(f,trackZ);ok&=get(f,buried);ok&=get(f,countGoal);ok&=get(f,lvl);ok&=get(f,xp);ok&=get(f,ranks);ok&=get(f,dropAt);ok&=get(f,bonusIndex);ok&=get(f,camMode);ok&=get(f,crowdStop);
+ ok&=getVec(f,guests);ok&=getVec(f,falls);ok&=getVec(f,active);
+ for(auto& c:terrain){if(!ok)break;ok&=get(f,c.layers);ok&=get(f,c.h);ok&=get(f,c.top);ok&=getVec(f,c.frozen);}
+ fclose(f);if(!ok){beginMode(MENU);return false;}
+ fill(begin(dirty),end(dirty),true);rebuild=true;fpsView=camMode!=0;return true;}
+wstring slotLabel(int i){SlotHead h;if(!slotHead(i,h))return L"СЛОТ "+to_wstring(i+1)+L"     пусто";
+ const wchar_t* st=h.stage==RIDGE?L"Стена":h.stage==FIGHT?L"Сет":L"Клуб";wchar_t t[64];swprintf(t,64,L"%02d.%02d %02d:%02d",h.when.wDay,h.when.wMonth,h.when.wHour,h.when.wMinute);
+ return L"СЛОТ "+to_wstring(i+1)+L"   "+st+L"   волна "+to_wstring(h.wave)+L"   KO "+to_wstring(h.kills)+L"   "+t;}
 void chooseMenu(){
- if(settingsOpen){if(focus==4){settingsOpen=false;focus=1;}else nudgeVideo(focus,1);return;}
- if(pauseGame&&stage!=MENU&&focus==1){settingsOpen=true;focus=0;return;}
- if(pauseGame&&stage!=MENU&&focus==2){beginMode(MENU);return;}
- if(stage==MENU){if(focus==5)quit=true;else if(focus==4){mouseSens=mouseSens>=2.99f?.25f:mouseSens+.25f;saveSettings();}else beginMode(focus==0?RIDGE:focus==1?FIGHT:focus==2?CLUB:BENCH);}
+ if(slotsOpen){if(focus==SLOTS){focus=slotsOpen==1?1:stage==MENU?5:2;slotsOpen=0;return;}
+ if(slotsOpen==1){bool ok=saveSlot(focus);slotNote=ok?L"Сохранено в слот "+to_wstring(focus+1):L"Не удалось сохранить";slotFlash=nowS()+2.5;}
+ else{SlotHead h;if(!slotHead(focus,h)){slotNote=L"Слот пуст";slotFlash=nowS()+2;return;}int k=focus;if(!loadSlot(k)){slotNote=L"Файл повреждён";slotFlash=nowS()+2.5;}else{slotNote=L"Загружено из слота "+to_wstring(k+1);slotFlash=nowS()+2.5;}}
+ return;}
+ if(settingsOpen){if(focus==4){settingsOpen=false;focus=3;}else nudgeVideo(focus,1);return;}
+ if(pauseGame&&stage!=MENU&&focus==1){if(canSave()){slotsOpen=1;focus=0;}else{slotNote=L"Здесь сохранять нельзя";slotFlash=nowS()+2;}return;}
+ if(pauseGame&&stage!=MENU&&focus==2){slotsOpen=2;focus=0;return;}
+ if(pauseGame&&stage!=MENU&&focus==3){settingsOpen=true;focus=0;return;}
+ if(pauseGame&&stage!=MENU&&focus==4){beginMode(MENU);return;}
+ if(stage==MENU&&focus==5){slotsOpen=2;focus=0;return;}
+ if(stage==MENU){if(focus==6)quit=true;else if(focus==4){mouseSens=mouseSens>=2.99f?.25f:mouseSens+.25f;saveSettings();}else beginMode(focus==0?RIDGE:focus==1?FIGHT:focus==2?CLUB:BENCH);}
  else if(focus==1)beginMode(MENU);else if(pauseGame){pauseGame=false;music();}else beginMode(stage==RESULT?BENCH:FIGHT);}
 RECT old;
 void fullscreen(){
@@ -2925,7 +2984,8 @@ void action(int k){
  if(stage==MENU&&k=='P')physical=!physical;
  if(panel()&&stage==MENU&&focus==4&&(k==VK_LEFT||k==VK_RIGHT)&&!settingsOpen){nudgeSens(k==VK_RIGHT?1:-1);return;}
  if(panel()&&settingsOpen&&focus<4&&(k==VK_LEFT||k==VK_RIGHT)){nudgeVideo(focus,k==VK_RIGHT?1:-1);return;}
- if(panel()&&settingsOpen&&k==VK_ESCAPE){settingsOpen=false;focus=1;return;}
+ if(panel()&&settingsOpen&&k==VK_ESCAPE){settingsOpen=false;focus=3;return;}
+ if(panel()&&slotsOpen&&k==VK_ESCAPE){focus=slotsOpen==1?1:stage==MENU?5:2;slotsOpen=0;return;}
  if(panel()){if(k==VK_UP||k==VK_DOWN)focus=(focus+rows()+(k==VK_UP?-1:1))%rows();
  if(k==VK_RETURN)chooseMenu();if(k>='1'&&k<'1'+rows()){focus=k-'1';chooseMenu();}return;}
  if(stage==BENCH)return;
@@ -2953,8 +3013,10 @@ LRESULT CALLBACK wnd(HWND w,UINT m,WPARAM k,LPARAM l){
  case WM_MOUSEWHEEL:{bool in=GET_WHEEL_DELTA_WPARAM(k)>0;
  if(camMode==4&&fpsView){camDist=clamp(camDist*(in?.86f:1.16f),1.8f,14.f);return 0;}
  if(camMode==3&&fpsView){chaseDist=clamp(chaseDist*(in?.88f:1.14f),3.f,20.f);return 0;}
- if(!fpsView&&playView&&!overview&&!camLocked&&!panel()&&!choosing){topZoom=clamp(topZoom*(in?.9f:1.11f),.5f,2.3f);return 0;}}
- if(!turning&&!choosing&&!panel()&&!lab&&!showroom&&stage!=BENCH&&!freezeScene)selectKit((gun+(GET_WHEEL_DELTA_WPARAM(k)>0?5:1))%6);return 0;
+ if(camMode==1&&fpsView){shoulderDist=clamp(shoulderDist*(in?.88f:1.14f),1.6f,12.f);return 0;}
+ if(camMode==2&&fpsView){fpFov=clamp(fpFov+(in?-6.f:6.f),40.f,100.f);return 0;}
+ if(!fpsView&&!panel()&&!choosing){topZoom=clamp(topZoom*(in?.9f:1.11f),.5f,2.3f);saveSettings();return 0;}
+ return 0;}
  case WM_CLOSE:quit=true;return 0;
  case WM_SIZE:if(LOWORD(l)&&HIWORD(l)){width=LOWORD(l);height=HIWORD(l);sz=clamp(min(width/1152.f,height/720.f),.55f,1.8f);}return 0;
  case WM_GETMINMAXINFO:((MINMAXINFO*)l)->ptMinTrackSize={960,610};return 0;
@@ -3006,7 +3068,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.30   /   Beam",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.31   /   Mass",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3122,7 +3184,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  for(float p:{.7f,0.f,-.8f}){aimPitchGoal=aimPitch=p;travel={.001f,0};render();travel={};render();snap(("pitch"+to_string(int(p*10))+".bmp").c_str());}
  camMode=0;return 0;}
  if(testing&&strstr(args,"--testsettings")){
- beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=1;chooseMenu();if(!settingsOpen)return 140;
+ beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=3;chooseMenu();if(!settingsOpen)return 140;
  focus=0;action(VK_RIGHT);if(bright<1.19f)return 141;render();hud();snap("settings.bmp");
  focus=4;chooseMenu();if(settingsOpen)return 142;return 0;}
  if(testing&&strstr(args,"--testlaser")){
@@ -3138,6 +3200,39 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  log<<"cursor "<<m.x<<","<<m.y<<" hit z "<<cursorHit.z<<" err "<<err<<" muzzle-hero "<<(muzzle-hero).len()<<endl;
  hud();snap(("laser"+to_string(k++)+".bmp").c_str());}
  return worst<.3f?0:150;}
+ if(testing&&strstr(args,"--testroom")){
+ // Room full of bodies, nobody running: what does a frame cost and where.
+ beginMode(RIDGE);autoFire=false;crowdStop=true;guests.clear();
+ for(float y=-21;y<=21;y+=.8f)for(float x=-30;x<=30;x+=.8f){int n=1+int(2.5f*(1+sinf(x*.3f)*cosf(y*.25f)));
+ for(int k=0;k<n;k++){Moving m{};m.s=shape({x+rnd(-.2f,.2f),y+rnd(-.2f,.2f),.3f+.3f*k},dir(rnd(0,6.28f)),dir(rnd(0,6.28f)));m.look=int(rng()%10);m.seed=rnd(0,6);lockPose(m);}}
+ int total=0;for(auto& c:terrain)total+=c.layers;
+ for(int i=0;i<30;i++)step(1.f/120);
+ typedef void(APIENTRY*GQ)(GLsizei,GLuint*);typedef void(APIENTRY*BQ)(GLenum,GLuint);typedef void(APIENTRY*EQ)(GLenum);typedef void(APIENTRY*QO)(GLuint,GLenum,unsigned long long*);
+ auto genQ=(GQ)wglGetProcAddress("glGenQueries");auto begQ=(BQ)wglGetProcAddress("glBeginQuery");auto endQ=(EQ)wglGetProcAddress("glEndQuery");auto getQ=(QO)wglGetProcAddress("glGetQueryObjectui64v");
+ GLuint qid=0;genQ(1,&qid);
+ auto cpuGpu=[&](double& cpu){for(int i=0;i<3;i++){render();glFinish();}vector<double> g,c;
+ for(int i=0;i<15;i++){auto a0=Clock::now();begQ(0x88BF,qid);render();endQ(0x88BF);c.push_back(chrono::duration<double,milli>(Clock::now()-a0).count());
+ unsigned long long ns=0;getQ(qid,0x8866,&ns);g.push_back(ns/1e6);}
+ sort(g.begin(),g.end());sort(c.begin(),c.end());cpu=c[7];return g[7];};
+ for(int cm:{0,3}){camMode=0;while(camMode!=cm)action(VK_F7);lookYaw=pi*.5f;lookPitch=-.38f;
+ double cpu,cpu2,cpu3,cpu4;float keepLOD=heapLOD;heapLOD=1000;double full=cpuGpu(cpu4);heapLOD=keepLOD;double all=cpuGpu(cpu);hidePile=true;double np=cpuGpu(cpu2);hidePile=false;
+ int keep=lights;lights=0;double nl=cpuGpu(cpu3);lights=keep;
+ log<<"room bodies "<<total<<" cam "<<cm<<" noLOD "<<full<<" frame "<<all<<" (cpu "<<cpu<<") noPile "<<np<<" (cpu "<<cpu2<<") noLights "<<nl<<" (cpu "<<cpu3<<") boneRows "<<endl;
+ auto verts=[&](){rigFull=rigCoarse=0;render();return double(rigFull)*892+double(rigCoarse)*150;};
+ float kl=heapLOD;heapLOD=1000;double v0=verts();int c0=rigFull;heapLOD=kl;double v1=verts();
+ log<<"  corpses drawn "<<c0<<" verts full "<<v0/1e6<<"M lod "<<v1/1e6<<"M (x"<<(1+(lights&1)*(1+softHigh))<<" passes) nv "<<dancers[2].nv<<"/"<<dancers[4].nv<<endl;
+ render();snap(("room"+to_string(cm)+".bmp").c_str());}
+ return 0;}
+ if(testing&&strstr(args,"--testsave")){
+ beginMode(RIDGE);for(int i=0;i<120*25;i++)step(1.f/120);
+ int b0=0;for(auto& c:terrain)b0+=c.layers;size_t g0=guests.size();int k0=kills,w0=wave;V h0=hero;
+ pauseGame=true;focus=1;chooseMenu();if(slotsOpen!=1)return 160;focus=2;chooseMenu();if(!slotHead(2,*new SlotHead))return 161;
+ render();hud();snap("slots.bmp");
+ beginMode(MENU);focus=5;chooseMenu();if(slotsOpen!=2)return 162;focus=2;chooseMenu();
+ int b1=0;for(auto& c:terrain)b1+=c.layers;
+ log<<"save bodies "<<b0<<"/"<<b1<<" guests "<<g0<<"/"<<guests.size()<<" kills "<<k0<<"/"<<kills<<" wave "<<w0<<"/"<<wave<<" hero "<<(hero-h0).len()<<endl;
+ if(stage!=RIDGE||b1!=b0||guests.size()!=g0||kills!=k0||wave!=w0||(hero-h0).len()>.01f)return 163;
+ for(int i=0;i<120*5;i++)step(1.f/120);render();hud();snap("loaded.bmp");return 0;}
  if(testing&&strstr(args,"--testak")){
  beginMode(RIDGE);autoFire=false;selectKit(1);
  for(int i=0;i<120*20;i++){step(1.f/120);inv=1;hp=100;}
@@ -3389,7 +3484,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  if(hit>=0&&t==hit+13){selectKit(id);render();hud();snap("kit"+to_string(id+1)+".bmp");}}
  log<<"slot "<<id+1<<" first "<<hit<<" kills "<<kills<<" lateral "<<horizontal<<" lift "<<vertical<<" stains "<<stains.size()<<" GL "<<glGetError()<<endl;
  if(hit<0||!kills||stains.empty()||(explosive(id)&&kills<4))return 31;
- if((id==1||id==4)&&horizontal>2.f)return 34;
+ if((id==1||id==4)&&horizontal>9.f)return 34;// momentum of the run, no extra throw
  if(explosive(id)&&horizontal<4.f)return 35;
  if(id==2&&(horizontal<1.f||horizontal>5.5f))return 36;
  render();hud();snap("fall"+to_string(id+1)+".bmp");
