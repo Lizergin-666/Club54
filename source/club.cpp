@@ -45,6 +45,7 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
+float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;
 float topZoom=1,chaseDist=9;V camPan;bool camLocked=false;
 bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos;float mouseSens=1;
 bool hidePile=false,hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float camDist=4.5f;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
@@ -1044,7 +1045,7 @@ void cameraTick(float dt){
  float turn=autoEdge&&!overview?copysignf(23*side*side*(3-2*side),hero.x):0.f;
  // On the hill the view turns so the wave always comes from the top of the screen;
  // in the break it already swings to the next side.
- if(stage==RIDGE&&(autoEdge||camLocked)&&!overview){int ws=::side();turn=float((!akMode()&&waveAge>=28)?-ws:ws)*90.f;}
+ if(stage==RIDGE&&(autoEdge||camLocked)&&!overview)turn=float(::side())*90.f;
  smoothAxis(edgeTurn,turnRate,turn,dt,stage==RIDGE?140.f:29.f);
  smoothAxis(trackZ,trackSpeed,foot,dt,5.f);
  }
@@ -1104,7 +1105,7 @@ float floorGoal(V p,V d,float z){
  float here=smoothHeight(p);
  float ahead=smoothHeight(p+d*.48f);
  return max(here,min(z+.54f,ahead-.135f));}
-void advanceWave(){wave++;waveAge=0;spawnCD=0;}
+void advanceWave(){wave++;waveAge=stage==RIDGE?-2.2f:0.f;spawnCD=0;}
 // Kalashnikov mode: picking the AK keeps the current side flowing with double crowd at 1.5x speed.
 bool akMode(){return gun==1&&(stage==RIDGE||stage==FIGHT);}
 
@@ -1664,13 +1665,14 @@ void step(float dt){profT=Clock::now();
  }
  if(!crowdStop){
  if(stage==RIDGE){
- if(!akMode()){waveAge+=dt;if(waveAge>=waveDuration)advanceWave();}
+ if(!akMode()){waveAge+=dt;if(waveAge>=26&&guests.empty())advanceWave();}
  spawnCD-=dt;
- if((akMode()||waveAge<26)&&spawnCD<=0&&guests.size()<(akMode()?1000u:500u)){addGuest();spawnCD=1.f/(akMode()?16.8f:8.4f);}
+ if((akMode()||(waveAge>=0&&waveAge<26))&&spawnCD<=0&&guests.size()<(akMode()?1000u:500u)){addGuest();spawnCD=1.f/(akMode()?16.8f:8.4f);}
  }
  else if(stage==FIGHT){spawnCD-=dt;if(spawnCD<=0&&guests.size()<(akMode()?1000u:500u)){addGuest();spawnCD=(akMode()?.5f:1.f)/min(18.f,2.5f+age*.077f);}}
  else while(int(guests.size())<countGoal)addGuest(true);}
  advanceFX(dt);dashCD-=dt;fireCD-=dt;inv-=dt;cleanCD-=dt;
+ aimPitch+=(aimPitchGoal-aimPitch)*(1-expf(-dt*12));
  if(runMode()||stage==CLUB){
  static float stepT=0,growlT=0;static int stepK=0;
  // Hero footsteps: one boot step per stride, quieter on the top camera.
@@ -1730,6 +1732,7 @@ void step(float dt){profT=Clock::now();
  lockPos=target;}
  if(autoFire&&!held&&!fpsView&&!hoverOn){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
  V delta=target-hand;aim=atan2f(delta.y,delta.x);
+ aimPitchGoal=clamp(atan2f(delta.z,max(.3f,V{delta.x,delta.y}.len())),-.85f,.75f);
  laserOn=!fpsView&&(stage==RIDGE||stage==FIGHT);
  if(laserOn){
  // Thin red beam: ends on the target, or where the heap would stop the shot.
@@ -1910,9 +1913,9 @@ struct BoneTurn{
 };
 V animateDJ(Dancer& d,V u,V v){
  // A stationary DJ reuses the last neutral mesh, even if the aim changes.
- static bool resting=false;
- if(resting&&travel.len()<.0001f)return {};
- resting=travel.len()<.0001f;
+ static bool resting=false;static float lastPitch=0;
+ if(resting&&travel.len()<.0001f&&fabsf(aimPitch-lastPitch)<.004f)return {};
+ resting=travel.len()<.0001f;lastPitch=aimPitch;
  // Pose in aim space. Keep shoulders, head and hands on the original aim clip.
  auto& a=d.anchors[139];float run=sat(travel.len()),f=dot3(travel,u),side=-dot3(travel,v);
  float up=max(0.f,grade)*run,down=max(0.f,-grade)*run;
@@ -1974,6 +1977,18 @@ V animateDJ(Dancer& d,V u,V v){
  V sole=count?sum*(1.f/count):end;sole.z=bottom;
  movingSole[1-j]=sole;
  }
+ {// Aim up or down: chest, arms and head bend about the shoulder line.
+ V piv=(a[3]+a[4])*.5f;float c=cosf(aimPitch),sn=sinf(aimPitch);
+ for(int i=0;i<d.nv;i++){short* src=&neutral[i*10];float z=src[2]*.0001f;
+ float hw=sat((z-1.f)/.32f);if(hw<=0)continue;
+ // Arms (forward of the chest) take the full angle, chest and head a third of it.
+ V q0{src[0]*.0001f,src[1]*.0001f,z};float head=sat(1.f-(q0-a[2]).len()/.26f);
+ float w=hw*(.32f+.68f*sat((q0.x-piv.x+.02f)/.14f)*(1.f-head));
+ float cc=1+(c-1)*w,ss=sn*w,inv=1/sqrtf(cc*cc+ss*ss);cc*=inv;ss*=inv;
+ auto dst=&posed[i*10];
+ for(int k:{0,3}){float x=src[k]*.0001f,zz=src[k+2]*.0001f;if(!k){x-=piv.x;zz-=piv.z;}
+ float nx=x*cc-zz*ss,nz=x*ss+zz*cc;if(!k){nx+=piv.x;nz+=piv.z;}
+ dst[k]=short(roundf(nx*10000));dst[k+1]=src[k+1];dst[k+2]=short(roundf(nz*10000));}}}
  BindBuffer(GL_ARRAY_BUFFER,djVB);BufferData(GL_ARRAY_BUFFER,posed.size()*2,posed.data(),GL_STREAM_DRAW);
  return bob;
 }
@@ -2038,7 +2053,10 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  }
  if(dj){
  auto point=[&](int i){V q=d.anchors[frame][i];return p+(u*q.x-v*q.y)*w+axis*(q.z*h);};
- V ear=point(2),top=ear+Z*.223;
+ V ear=point(2);
+ {V sh=(point(3)+point(4))*.5f,rl=ear-sh;float fw=dot3(rl,u),hh=dot3(rl,axis),pa=aimPitch*.32f;
+ ear=sh+(rl-u*fw-axis*hh)+u*(fw*cosf(pa)-hh*sinf(pa))+axis*(fw*sinf(pa)+hh*cosf(pa));}
+ V top=ear+Z*.223;
  for(float j:{-1.f,1.f}){
  V pad=ear+v*(j*.161f);
  add(3,pad,u*.111,v*.061,Z*.132,ink,0);
@@ -2049,16 +2067,20 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  add(1,ear+u*.139+Z*.022,u*.043,v*.152,Z*.043,ink,0);
  add(1,ear+u*.185+Z*.028,u*.008,v*.139,Z*.012,cyan,1);
  if(!showroom){
- V hand=point(8);auto& kit=kits[gun];
+ auto& kit=kits[gun];
+ float pc=cosf(aimPitch),ps=sinf(aimPitch);V shoulder=(point(3)+point(4))*.5f,rel=point(8)-shoulder;
+ float fwd=dot3(rel,u),hi=dot3(rel,axis);V lat=rel-u*fwd-axis*hi;
+ V hand=shoulder+lat+u*(fwd*pc-hi*ps)+axis*(fwd*ps+hi*pc);
+ V gu=u*pc+axis*ps,gz=axis*pc-u*ps;
  float len=gun==0?.47f:gun==1?.92f:gun==2?.9f:gun==3?1.1f:gun==4?.82f:.71f;
  float wide=gun==3?.145f:gun>=4?.12f:.078f;
- hand+=Z*.048f-u*(flash*.84f);
- add(1,hand+u*len*.38f,u*len*.48f,v*wide,Z*wide,ink,0);
- add(1,hand+u*len*.43f+Z*wide,u*len*.41f,v*wide*.8f,Z*.028f,kit.color,1);
- if(gun==2||gun==4){for(float side:{-1.f,1.f})rod(hand+v*.09f*side,hand+v*.09f*side+u*len,.055f,kit.color,gun==4?1:2);}
- if(gun==3||gun==5)rod(hand+u*len*.68f,hand+u*len,wide*1.23f,kit.color,2,3);
- if(gun==4)spot(hand+u*len,.53,kit.color,.86f);
- if(flash>0){spot(hand+u*len,1.28,kit.color,flash*18);glowLine(hand+u*len,hand+u*(len+.43f),.15f,ivory,flash*21);}}
+ hand+=gz*.048f-gu*(flash*.84f);
+ add(1,hand+gu*len*.38f,gu*len*.48f,v*wide,gz*wide,ink,0);
+ add(1,hand+gu*len*.43f+gz*wide,gu*len*.41f,v*wide*.8f,gz*.028f,kit.color,1);
+ if(gun==2||gun==4){for(float side:{-1.f,1.f})rod(hand+v*.09f*side,hand+v*.09f*side+gu*len,.055f,kit.color,gun==4?1:2);}
+ if(gun==3||gun==5)rod(hand+gu*len*.68f,hand+gu*len,wide*1.23f,kit.color,2,3);
+ if(gun==4)spot(hand+gu*len,.53,kit.color,.86f);
+ if(flash>0){spot(hand+gu*len,1.28,kit.color,flash*18);glowLine(hand+gu*len,hand+gu*(len+.43f),.15f,ivory,flash*21);}}
  }
  if(showroom){auto t=[](V q){return V{q.x,.8944f*q.y-.4472f*q.z,.4472f*q.y+.8944f*q.z};};
  item.o=t(item.o);item.a=t(item.a);item.b=t(item.b);item.c=t(item.c);}
@@ -2357,6 +2379,21 @@ void drawSprites(){
  for(auto& s:sparks)streak(s.p-s.v*.045f,s.p,.09f,s.col,.9f);
  glEnd();
  glDisable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,0);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(1);glColor4f(1,1,1,1);}
+GLuint gradeProg=0,gradeTex=0;int gradeW=0,gradeH=0;
+void colorGrade(){
+ if(fabsf(bright-1)<.005f&&fabsf(gammaV-1)<.005f&&fabsf(satV-1)<.005f)return;
+ if(!gradeProg)gradeProg=program(R"(#version 330
+ out vec2 uv;void main(){vec2 v=vec2(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1);uv=v*.5+.5;gl_Position=vec4(v,0,1);})",R"(#version 330
+ in vec2 uv;out vec4 frag;uniform sampler2D scene;uniform vec4 g;
+ void main(){vec3 c=texture(scene,uv).rgb*g.x;float l=dot(c,vec3(.25,.6,.15));c=max(vec3(0),mix(vec3(l),c,g.z));frag=vec4(pow(c,vec3(1./g.y)),1);})");
+ if(!gradeTex||gradeW!=width||gradeH!=height){if(!gradeTex)glGenTextures(1,&gradeTex);glBindTexture(GL_TEXTURE_2D,gradeTex);
+ glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);gradeW=width;gradeH=height;}
+ ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,gradeTex);glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
+ glViewport(0,0,width,height);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glDepthMask(0);
+ BindVertexArray(vao);UseProgram(gradeProg);Uniform1i(GetUniformLocation(gradeProg,"scene"),0);Uniform4f(GetUniformLocation(gradeProg,"g"),bright,gammaV,satV,0);
+ glDrawArrays(GL_TRIANGLES,0,3);
+ BindVertexArray(0);UseProgram(0);glBindTexture(GL_TEXTURE_2D,0);glDepthMask(1);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}
 void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=ice;djFrame=-1;playView=!lab&&!showroom&&stage!=MENU;boneRows.clear();detailed=0;
  if(showroom){lineup();return;}
  cw=overview?max(39.f,24.f*width/height):max(18.f,11.8f*width/height);ch=cw*height/width/scaleY;
@@ -2468,6 +2505,7 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  }
  paint();
  drawSprites();
+ if(!lab&&!showroom)colorGrade();
 }
 
 
@@ -2479,19 +2517,32 @@ void fontInit(){
  wglUseFontBitmapsW(dc,0,128,fonts[i]);wglUseFontBitmapsW(dc,0x400,256,fonts[i]+128);SelectObject(dc,old);DeleteObject(font);}
 }
 void color(int c,float a=1){auto p=rgb(c);glColor4f(p.x,p.y,p.z,a);}
-void rect(float x,float y,float w,float h,int c,float a=1){
+void rect(float x,float y,float w,float h,int c,float a=1);
+void redDot(float x,float y){
+ auto p=rgb(0xff2436);glBegin(GL_TRIANGLE_FAN);glColor4f(p.x,p.y,p.z,.42f);glVertex2f(x,y);glColor4f(p.x,p.y,p.z,0);
+ for(int i=0;i<=24;i++)glVertex2f(x+11*cosf(i*pi/12),y+11*sinf(i*pi/12));glEnd();
+ glBegin(GL_TRIANGLE_FAN);glColor4f(1,.35f,.4f,1);glVertex2f(x,y);glColor4f(p.x,p.y,p.z,.95f);
+ for(int i=0;i<=16;i++)glVertex2f(x+3.2f*cosf(i*pi/8),y+3.2f*sinf(i*pi/8));glEnd();}
+void rect(float x,float y,float w,float h,int c,float a){
  color(c,a);glBegin(GL_QUADS);glVertex2f(x,y);glVertex2f(x+w,y);glVertex2f(x+w,y+h);glVertex2f(x,y+h);glEnd();}
 void txt(float x,float y,wstring str,int c=ivory,int f=0){
  color(c);glRasterPos2f(x,y);for(auto v:str)glCallList(fonts[f]+(v>=1024&&v<1280?v-896:v<128?v:63));}
 wstring n(int q){return to_wstring(q);}
 wstring dec(double f){wchar_t b[64];swprintf(b,64,L"%.1f",f);return b;}
 wstring gpuName(){auto g=gpu.substr(0,gpu.find('/'));if(g.find("NVIDIA ")==0)g.erase(0,7);return wstring(g.begin(),g.end());}
-int rows(){return stage==MENU?6:2;}
+int rows(){return settingsOpen?5:stage==MENU?6:pauseGame?3:2;}
 wstring settingsPath(){wchar_t p[MAX_PATH];GetModuleFileNameW(nullptr,p,MAX_PATH);wstring d(p);return d.substr(0,d.find_last_of(L"\\")+1)+L"settings.cfg";}
-void loadSettings(){FILE* f=_wfopen(settingsPath().c_str(),L"r");if(!f)return;float v;if(fscanf(f,"mouse %f",&v)==1)mouseSens=clamp(v,.25f,3.f);
- int lk;float hd,el,zm,px,py;if(fscanf(f," cam %d %f %f %f %f %f",&lk,&hd,&el,&zm,&px,&py)==6){camLocked=lk;heading=hd;elevation=clamp(el,25.f,88.f);topZoom=clamp(zm,.5f,2.3f);camPan={clamp(px,-10.f,10.f),clamp(py,-10.f,10.f)};}
+void loadSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"r");if(!f)return;float v;if(fscanf(f,"mouse %f",&v)==1)mouseSens=clamp(v,.25f,3.f);
+ int lk;float hd,el,zm,px,py,b1,g1,s1;if(fscanf(f," cam %d %f %f %f %f %f",&lk,&hd,&el,&zm,&px,&py)==6){camLocked=lk;heading=hd;elevation=clamp(el,25.f,88.f);topZoom=clamp(zm,.5f,2.3f);camPan={clamp(px,-10.f,10.f),clamp(py,-10.f,10.f)};}
+ if(fscanf(f," video %f %f %f",&b1,&g1,&s1)==3){bright=clamp(b1,.6f,2.f);gammaV=clamp(g1,.6f,2.2f);satV=clamp(s1,0.f,2.f);}
  fclose(f);}
-void saveSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"w");if(!f)return;fprintf(f,"mouse %.2f\n",mouseSens);fprintf(f,"cam %d %.2f %.2f %.3f %.2f %.2f\n",camLocked?1:0,heading,elevation,topZoom,camPan.x,camPan.y);fclose(f);}
+void saveSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"w");if(!f)return;fprintf(f,"mouse %.2f\n",mouseSens);fprintf(f,"cam %d %.2f %.2f %.3f %.2f %.2f\n",camLocked?1:0,heading,elevation,topZoom,camPan.x,camPan.y);fprintf(f,"video %.2f %.2f %.2f\n",bright,gammaV,satV);fclose(f);}
+void nudgeVideo(int row,int d){
+ if(row==0)bright=clamp(roundf((bright+.05f*d)*20)/20,.6f,2.f);
+ if(row==1)gammaV=clamp(roundf((gammaV+.05f*d)*20)/20,.6f,2.2f);
+ if(row==2)satV=clamp(roundf((satV+.05f*d)*20)/20,0.f,2.f);
+ if(row==3)mouseSens=clamp(roundf((mouseSens+.25f*d)*4)/4,.25f,3.f);
+ saveSettings();}
 void nudgeSens(int d){mouseSens=clamp(roundf((mouseSens+.25f*d)*4)/4,.25f,3.f);saveSettings();}
 float menuTop(){return stage==MENU?302:stage==RESULT?456:354;}
 wstring shadowLabel(){
@@ -2652,7 +2703,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.28",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.29",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2664,7 +2715,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.28":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.29":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2673,7 +2724,7 @@ void hud(){
  if(choosing){showChoice(w,h);return;}
  if(hudOff&&!panel()&&!showroom&&stage!=BENCH){
  if(runMode())lootLabels(w,h);
- float x=mouseX*w,y=mouseY*h;if(!fpsView){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}else if(camMode==2)rect(w*.5f-1,h*.5f-1,3,3,ivory);return;}
+ float x=mouseX*w,y=mouseY*h;if(!fpsView)redDot(x,y);else if(camMode==2)rect(w*.5f-1,h*.5f-1,3,3,ivory);return;}
  if(runMode()&&!pauseGame)lootLabels(w,h);
  if(!showroom){rect(w-347,151,328,67,ink,.85);
  txt(w-332,175,L"H   Тени    "+shadowLabel(),lights?cyan:gold,3);
@@ -2717,10 +2768,10 @@ void hud(){
  txt(50,279,L"Время   "+n(age)+L" с       Выбыло   "+n(kills)+L"       На ногах   "+n(guests.size()));}
  const wchar_t* labels[]={L"01     СТЕНА   /   НОВЫЙ РЕЖИМ",L"02     НАЧАТЬ СЕТ",L"03     ОСМОТР КЛУБА",L"04     ТЕСТ ГРАФИКИ   /   30 с",L"",L"06     ВЫХОД"};
  for(int i=0;i<rows();i++){float y=menuTop()+i*60;bool active=focus==i;
- rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
+ rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,settingsOpen?(i==0?L"ЯРКОСТЬ     <   "+n(int(roundf(bright*100)))+L"%   >":i==1?L"ГАММА       <   "+n(int(roundf(gammaV*100)))+L"%   >":i==2?L"ЦВЕТ        <   "+n(int(roundf(satV*100)))+L"%   >":i==3?L"МЫШЬ        <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(L"НАЗАД")):stage!=MENU&&pauseGame?(i==0?wstring(L"ПРОДОЛЖИТЬ"):i==1?wstring(L"НАСТРОЙКИ"):wstring(L"В МЕНЮ")):stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.28    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.29    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2752,10 +2803,10 @@ void hud(){
  rect(mid-201,18,402,99,ink,.91);
  V incoming=localXY(X*side());
  const wchar_t* where=abs(incoming.x)>abs(incoming.y)*scaleY?(incoming.x<0?L"   << СЛЕВА":L"   СПРАВА >>"):(incoming.y<0?L"   СВЕРХУ":L"   СНИЗУ");
- txt(mid-182,45,L"ВОЛНА "+n(wave)+where+(akMode()?wstring(L"    КАЛАШ  БЕЗ ПЕРЕРЫВА"):L"    "+n(int(ceil(waveDuration-waveAge)))+L" с"),akMode()||waveAge>31?pink:gold);
+ txt(mid-182,45,L"ВОЛНА "+n(wave)+where+(akMode()?wstring(L"    КАЛАШ  БЕЗ ПЕРЕРЫВА"):waveAge<0?wstring(L"    РАЗВОРОТ"):waveAge<26?L"    "+n(int(ceil(26-waveAge)))+L" с":L"    ДОБЕЙ  "+n(guests.size())),akMode()||waveAge>=26?pink:gold);
  txt(mid-182,73,L"Высота "+dec(foot)+L" м    Пик "+dec(peak)+L" м",cyan);
- txt(mid-182,99,(waveAge>=26?L"Перерыв   ":L"")+wstring(L"N   Смена стороны    Касаний ")+n(contacts),ivory,3);
- rect(mid-201,113,402*waveAge/waveDuration,3,pink);
+ txt(mid-182,99,(waveAge>=26&&!akMode()?L"Добей всех   ":L"")+wstring(L"N   Смена стороны    Касаний ")+n(contacts),ivory,3);
+ rect(mid-201,113,402*sat(waveAge/26),3,pink);
  }
  if(runMode()){rect(w-347,118,328,30,ink,.77);txt(w-332,139,autoEdge?(stage==RIDGE?L"F8   Поворот к волне   ВКЛ":L"F8   Поворот у края   ВКЛ"):(stage==RIDGE?L"F8   Поворот к волне   ВЫКЛ":L"F8   Поворот у края   ВЫКЛ"),ivory,3);}
  if(cleanX<36){rect(w*.5f-174,127,348,34,ink,.84);txt(w*.5f-161,150,L"Вал  "+n(pushed)+L"    Через верх  "+n(overTop),gold);}
@@ -2763,7 +2814,7 @@ void hud(){
  if(canOrbit()&&!fpsView)drawDial(w,h);
  float x=mouseX*w,y=mouseY*h;
  if(fpsView){if(camMode==2)rect(w*.5f-1,h*.5f-1,3,3,ivory);}
- else if(!turning&&!overDial(x,y)&&!drawer){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}
+ else if(!turning&&!overDial(x,y)&&!drawer)redDot(x,y);
  rect(18,h-64,min(1290.f,w-36),48,ink,.84);
  txt(30,h-34,L"WASD   Бег    ЛКМ   Огонь    F   Авто    Пробел   Рывок    C   Клининг "+(cleanCD>0?dec(cleanCD):wstring(L"OK"))+L"    Tab   Обзор    F7   Камера    F6   Скрыть всё    Esc   Пауза",ivory,3);
  // Live minimap: no entrances behind the bar.
@@ -2799,6 +2850,9 @@ void music(){
 bool panel(){return stage==MENU||stage==END||stage==RESULT||pauseGame;}
 void beginMode(Stage s){focus=0;reset(s);for(auto& v:phase)v.clear();music();}
 void chooseMenu(){
+ if(settingsOpen){if(focus==4){settingsOpen=false;focus=1;}else nudgeVideo(focus,1);return;}
+ if(pauseGame&&stage!=MENU&&focus==1){settingsOpen=true;focus=0;return;}
+ if(pauseGame&&stage!=MENU&&focus==2){beginMode(MENU);return;}
  if(stage==MENU){if(focus==5)quit=true;else if(focus==4){mouseSens=mouseSens>=2.99f?.25f:mouseSens+.25f;saveSettings();}else beginMode(focus==0?RIDGE:focus==1?FIGHT:focus==2?CLUB:BENCH);}
  else if(focus==1)beginMode(MENU);else if(pauseGame){pauseGame=false;music();}else beginMode(stage==RESULT?BENCH:FIGHT);}
 RECT old;
@@ -2857,7 +2911,9 @@ void action(int k){
  if(k=='Q'&&stage!=BENCH)fx=!fx;
  if(k=='M'){sound=!sound;music();}
  if(stage==MENU&&k=='P')physical=!physical;
- if(panel()&&stage==MENU&&focus==4&&(k==VK_LEFT||k==VK_RIGHT)){nudgeSens(k==VK_RIGHT?1:-1);return;}
+ if(panel()&&stage==MENU&&focus==4&&(k==VK_LEFT||k==VK_RIGHT)&&!settingsOpen){nudgeSens(k==VK_RIGHT?1:-1);return;}
+ if(panel()&&settingsOpen&&focus<4&&(k==VK_LEFT||k==VK_RIGHT)){nudgeVideo(focus,k==VK_RIGHT?1:-1);return;}
+ if(panel()&&settingsOpen&&k==VK_ESCAPE){settingsOpen=false;focus=1;return;}
  if(panel()){if(k==VK_UP||k==VK_DOWN)focus=(focus+rows()+(k==VK_UP?-1:1))%rows();
  if(k==VK_RETURN)chooseMenu();if(k>='1'&&k<'1'+rows()){focus=k-'1';chooseMenu();}return;}
  if(stage==BENCH)return;
@@ -2938,7 +2994,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.28   /   Rig",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.29   /   Clear",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3029,10 +3085,34 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  topZoom=1.4f;press(4);if(!camLocked)return 122;
  V before=camPan;press(0);if((camPan-before).len()>.001f)return 123;
  render();hud();snap("camrig.bmp");
- float startTurn=edgeTurn;waveAge=29;float t=0;
+ float startTurn=edgeTurn;guests.clear();waveAge=27;crowdStop=false;float t=0;
  while(t<5&&abs(edgeTurn-(-startTurn))>5){step(1.f/120);t+=1.f/120;}
  log<<"pan "<<c1.x-c0.x<<" swing from "<<startTurn<<" to "<<edgeTurn<<" in "<<t<<" s"<<endl;
  camLocked=false;camPan={};topZoom=1;return t<3.2f&&t>1.2f?0:124;}
+ if(testing&&strstr(args,"--testwave")){
+ // A wave ends only on a full clear; then the turn, then the next side spawns.
+ beginMode(RIDGE);autoFire=false;
+ for(int i=0;i<120*30;i++){step(1.f/120);inv=1;hp=100;}
+ int w1=wave;size_t left=guests.size();
+ for(int i=0;i<120*5;i++){step(1.f/120);inv=1;hp=100;}
+ if(wave!=w1||guests.empty())return 130;
+ guests.clear();step(1.f/120);if(wave!=w1+1||waveAge>=0)return 131;
+ for(int i=0;i<120*2;i++)step(1.f/120);size_t during=guests.size();
+ for(int i=0;i<120*2;i++)step(1.f/120);
+ log<<"wave "<<w1<<" left after 30s "<<left<<" next wave "<<wave<<" spawned during turn "<<during<<" after "<<guests.size()<<endl;
+ return during==0&&guests.size()>0?0:132;}
+ if(testing&&strstr(args,"--testpitch")){
+ beginMode(RIDGE);autoFire=false;crowdStop=true;guests.clear();
+ for(int i=0;i<30;i++)step(1.f/120);
+ camMode=3;lookYaw=aim+pi*.5f;lookPitch=-.15f;chaseDist=3.2f;
+ {float zmin=9,zmax=-9,amin=9,amax=-9;int big=0;for(int i=0;i<dancers[0].nv;i++){short* q=&neutral[i*10];if(q[8]>10000){big++;continue;}zmin=min(zmin,q[2]*.0001f);zmax=max(zmax,q[2]*.0001f);amin=min(amin,q[8]*.0001f);amax=max(amax,q[8]*.0001f);}
+ log<<"pos z "<<zmin<<".."<<zmax<<" attr8 "<<amin<<".."<<amax<<" big "<<big<<" nv "<<dancers[0].nv<<" shoulder "<<dancers[0].anchors[139][3].z<<" hand "<<dancers[0].anchors[139][8].x<<","<<dancers[0].anchors[139][8].z<<endl;}
+ for(float p:{.7f,0.f,-.8f}){aimPitchGoal=aimPitch=p;travel={.001f,0};render();travel={};render();snap(("pitch"+to_string(int(p*10))+".bmp").c_str());}
+ camMode=0;return 0;}
+ if(testing&&strstr(args,"--testsettings")){
+ beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=1;chooseMenu();if(!settingsOpen)return 140;
+ focus=0;action(VK_RIGHT);if(bright<1.19f)return 141;render();hud();snap("settings.bmp");
+ focus=4;chooseMenu();if(settingsOpen)return 142;return 0;}
  if(testing&&strstr(args,"--testak")){
  beginMode(RIDGE);autoFire=false;selectKit(1);
  for(int i=0;i<120*20;i++){step(1.f/120);inv=1;hp=100;}
