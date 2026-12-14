@@ -1,0 +1,11 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+Quaternius shown 91 poses 88
+crowd drawn=136
+guests drawn=10
+falling models=10
+settled identity mask=1023
+0m flat 1 uphill hero 0.640615 guest 0.538213
+2m flat 0.902703 uphill hero 0.578285 guest 0.485846
+5m flat 0.836364 uphill hero 0.535787 guest 0.450142
+10m flat 0.788235 uphill hero 0.504955 guest 0.424239
+GL 0

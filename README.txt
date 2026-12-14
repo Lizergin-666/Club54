@@ -149,9 +149,11 @@ T повторяет тест, B возвращает в клуб. G остан�
 На расстоянии игра уменьшает детализацию сетки для экономии ресурсов.
 Материалы CC0 1.0
 https://creativecommons.org/publicdomain/zero/1.0/
-Quaternius, Universal Base Characters Standard
+Тела гостей — Adobe Mixamo, персонажи Brian и Megan (бесплатно для игр, без отчислений;
+сырые файлы не распространяются), запечены в club.dat, moves.dat и far.dat.
+https://www.mixamo.com
+Скелет и позы — Quaternius, Universal Base Characters Standard (CC0)
 https://quaternius.itch.io/universal-base-characters
-Superhero Male / Female, Hair SimpleParted / Buns
 Quaternius, Universal Animation Library Standard
 https://quaternius.itch.io/universal-animation-library
 Idle_Loop, Dance_Loop, Jog_Fwd_Loop, Sprint_Loop, A_TPose, Pistol_Aim_Neutral, Crouch_Fwd_Loop, Roll
@@ -164,7 +166,9 @@ https://polyhaven.com/license
 Сборка из каталога игры, MinGW-w64 и GL/glext.h
 g++ -std=c++17 -O3 -static -s -mwindows source/club.cpp -o DiscoMortis.exe -lopengl32 -lgdi32 -lwinmm -luser32
 Готовые данные включены. Для повторной подготовки club.dat нужны Python,
-NumPy и два архива Standard с оригинальными именами в папке Downloads.
+NumPy, два архива Standard с оригинальными именами в папке Downloads и тела Mixamo
+(Brian, Megan в FBX, T-pose), выгруженные через Blender:
+blender -b -P tools/mix_export.py -- Brian.fbx <папка>/Brian 9000 (папка — переменная BAKE_MESH).
 Запустите python source/bake.py из каталога игры.
 Проверки --testfeet, --testlooks, --testrig, --testridge, --teststill и --testbench создают check.txt и BMP в текущем каталоге.
 

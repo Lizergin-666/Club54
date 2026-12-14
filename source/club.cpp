@@ -205,11 +205,11 @@ mat3x4 skinPose(vec3 q,float code){
  bool female=b.x>.5;
  int l=0,r=0;float w=0.;
  if(h<1.05){
- float knee=female?.535:.542;
+ float knee=female?.53:.519;
  if(h<.73){l=8+j;r=6+j;w=smoothstep(knee-.085,knee+.085,h);}
  else {l=6+j;r=0;w=smoothstep(.84,1.015,h);}
  }else if(x>(female?.12:.151)&&h>1.29&&h<1.57){
- float elbow=female?.392:.463;
+ float elbow=female?.414:.472;
  if(x<.32){r=2+j;w=smoothstep(female?.119:.15,female?.218:.27,x);}
  else {l=2+j;r=4+j;w=smoothstep(elbow-.065,elbow+.065,x);}
  }else {r=1;w=smoothstep(female?1.43:1.47,female?1.53:1.58,h);}
@@ -606,11 +606,11 @@ mat3x4 skinPose(vec3 q,float code){
  bool female=b.x>.5;
  int l=0,r=0;float w=0.;
  if(h<1.05){
- float knee=female?.535:.542;
+ float knee=female?.53:.519;
  if(h<.73){l=8+j;r=6+j;w=smoothstep(knee-.085,knee+.085,h);}
  else {l=6+j;r=0;w=smoothstep(.84,1.015,h);}
  }else if(x>(female?.12:.151)&&h>1.29&&h<1.57){
- float elbow=female?.392:.463;
+ float elbow=female?.414:.472;
  if(x<.32){r=2+j;w=smoothstep(female?.119:.15,female?.218:.27,x);}
  else {l=2+j;r=4+j;w=smoothstep(elbow-.065,elbow+.065,x);}
  }else {r=1;w=smoothstep(female?1.43:1.47,female?1.53:1.58,h);}
@@ -636,17 +636,16 @@ void main(){
  if(fabric>.5)mode=fabric==2.?2.:0.;
  uv=pos.xy;col=tint.rgb;
  fade=tint.w<=-1000.?o.x:0.;actor=0;if(zone>500.){actor=tint.w<=-1000.?2:(tint.r>.99&&tint.g>.93&&tint.b>.84?3:1);
- int region=int(zone*.001+.5);
- localPos=rest*.0001; if(region<=5)fabric=8.; if(region==1)col=vec3(.89,.53,.35);
- if(region==2)col=vec3(.046,.033,.083);
- if(region==3)col=tint.rgb*1.22;
- if(region==4)col=vec3(.052,.035,.091);
- if(region==5)col=tint.rgb*.92;
- if(region==6)col=tint.rgb*.32+vec3(.043,.017,.026);
+ int region=int(zone*.001+.5);float detail=(zone-float(region)*1000.)*.01;
+ // Texture colour baked as RGB565 (sRGB) in rest.z; clothes take the guest tint with the texture's shading.
+ int c565=int(rest.z<0.?rest.z+65536.:rest.z);
+ vec3 tex=pow(vec3(float((c565>>11)&31)/31.,float((c565>>5)&63)/63.,float(c565&31)/31.),vec3(2.2));
+ localPos=rest*.0001;col=tex*(region==1?1.25:region==6?1.1:.95);
+ if(region==3)col=mix(tex,tint.rgb*1.1*detail,.8);
+ if(region==5)col=mix(tex,tint.rgb*.85*detail,.7);
  if(tint.r>.99&&tint.g>.93&&tint.b>.84){
- if(region==6)col=vec3(.032,.017,.047);
- if(region==4||region==5)col=vec3(.95,.55,.045);
- if(region==3)col=vec3(1.,.97,.91);}
+ if(region==5)col=vec3(.95,.55,.045)*detail;
+ if(region==3)col=vec3(1.,.97,.91)*detail;}
  }
  if(mode==0.||mode==2.){
  vec3 n=normalize(tint.w<=-1000.?sn:mat3(normalize(a),normalize(b),normalize(c))*nor);
@@ -2832,7 +2831,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.34",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.35",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2844,7 +2843,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.34":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.35":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2873,7 +2872,7 @@ void hud(){
  if(showroom&&!pauseGame){
  const wchar_t* names[]={L"Купидон",L"Хром",L"Рейвер",L"Барон",L"Фуксия",L"Лагуна",L"Ирокез",L"Маэстро",L"Диско",L"Индиго",L"Диджей"};
  txt(40,54,L"DISCO MORTIS   /   КОСТЮМЕРНАЯ",gold,1);
- txt(40,90,wstring(L"0   DJ     /     Quaternius    ")+L"     "+n(fps)+L" FPS",cyan);
+ txt(40,90,wstring(L"0   DJ     /     Mixamo    ")+L"     "+n(fps)+L" FPS",cyan);
  const wchar_t* motions[]={L"Покой",L"Танец",L"Бег",L"Спринт",L"Подъём",L"Кувырок"};
  txt(40,124,L"X   "+wstring(motions[clip])+L"       I   "+(metalFloor?L"Metal Plate":L"Глянец"),ivory,3);
  rect(0,h-100,w,100,ink,.87);txt(40,h-61,n(pickLook+1)+L" / 11      "+names[pickLook],ivory,1);
@@ -2902,7 +2901,7 @@ void hud(){
  else if(slotsOpen)txt(50,menuTop()-18,slotsOpen==1?L"СОХРАНИТЬ   /   выбери слот":L"ЗАГРУЗИТЬ   /   выбери слот",gold,3);
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.34    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.35    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  if(slotFlash>nowS())txt(640,200,slotNote,cyan,3);
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
@@ -3166,7 +3165,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.34   /   Grain",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.35   /   Faces",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3327,7 +3326,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  double cpu,cpu2,cpu3,cpu4;float keepLOD=heapLOD;heapLOD=1000;double full=cpuGpu(cpu4);heapLOD=keepLOD;double all=cpuGpu(cpu);hidePile=true;double np=cpuGpu(cpu2);hidePile=false;
  int keep=lights;lights=0;double nl=cpuGpu(cpu3);lights=keep;
  log<<"room bodies "<<total<<" cam "<<cm<<" noLOD "<<full<<" frame "<<all<<" (cpu "<<cpu<<") noPile "<<np<<" (cpu "<<cpu2<<") noLights "<<nl<<" (cpu "<<cpu3<<") boneRows "<<endl;
- auto verts=[&](){rigFull=rigCoarse=0;render();return double(rigFull)*892+double(rigCoarse)*150;};
+ auto verts=[&](){rigFull=rigCoarse=0;render();return double(rigFull)*dancers[2].nv+double(rigCoarse)*dancers[4].nv;};
  float kl=heapLOD;heapLOD=1000;double v0=verts();int c0=rigFull;heapLOD=kl;double v1=verts();
  log<<"  corpses drawn "<<c0<<" verts full "<<v0/1e6<<"M lod "<<v1/1e6<<"M (x"<<(1+(lights&1)*(1+softHigh))<<" passes) nv "<<dancers[2].nv<<"/"<<dancers[4].nv<<endl;
  render();snap(("room"+to_string(cm)+".bmp").c_str());}

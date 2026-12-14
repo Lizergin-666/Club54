@@ -40,3 +40,5 @@ F7 — камера (сверху / из-за плеча / от первого �
 ## 0.25 Swarm
 
 Пирамида: Guest.mount (высота опоры на чужой голове), считается в сетке толпы (mountTo[]), wantsUp(). Падения: Guest.trip/tripKind, TRIPT=2.6 с, кадры TRIPF/SLIPF/STANDF. Дальние модели: dancers[4..5] из far.dat, флаг farLOD. Ресурсы пересобираются так: py -3 tools/bake_moves.py <Quaternius> <Mixamo glb>; py -3 tools/bake_far.py <Quaternius> <Mixamo glb>; Mixamo FBX → glb: Blender tools/fbx2glb.py. Сырые Mixamo-файлы лежат вне репозитория (D:/Python1/_moved_from_c/Downloads/mixamo).
+
+Тела (0.35): меши Mixamo Brian/Megan (FBX → tools/mix_export.py → npz в BAKE_MESH, по умолчанию D:/Python1/_moved_from_c/Downloads/mixamo/bodies), source/bake.py ведёт их позами скелета Quaternius (body/drive: дельта мировых поворотов + FK по иерархии Mixamo). Вершина: rest.x/rest.y — покой (сторона, высота), rest.z — цвет текстуры RGB565, zone = регион*1000 + яркость складок*100 (3 верх и 5 низ красятся tint). Пороги skinPose: колено .519/.53, локоть .472/.414.
