@@ -28,3 +28,6 @@
 - growl6: SmartSoundFX, Monsters — ZOMBIE Idle 04 (GDC 2020).
 - growl7: MatiasMacSD, INFECTED ZONE — ZombieVocalizationsGeneral_003 (GDC 2016).
 - growl8–9: 344 Audio, Zombie Specimens Vol. 2 — Test Subject 2 12, Test Subject 4 05 (GDC 2023).
+
+## 0.27
+- drive (Калашников): FLYSOUND, AK-74 — AKSD0813 AK-74 spot A close burst 03 rounds (GDC 2020), последний выстрел очереди с хвостом, фильтр выше 7 кГц срезан.

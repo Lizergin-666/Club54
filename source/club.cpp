@@ -45,7 +45,8 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-bool hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float camDist=4.5f;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
+bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos;float mouseSens=1;
+bool hidePile=false,hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float camDist=4.5f;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
 float VP[16],IVP[16],projScale=1;V eyePos,eyeDir{1,0,0};
 void mulMat(const float*a,const float*b,float*o){for(int c=0;c<4;c++)for(int w=0;w<4;w++){float t=0;for(int k=0;k<4;k++)t+=a[k*4+w]*b[c*4+k];o[c*4+w]=t;}}
 void invMat(const float*m,float*o){
@@ -641,7 +642,7 @@ void main(){
  }
  }
 })",(string("#version 330\n")+shadowCode+R"(
-uniform int revealDJ;uniform int deep;flat in float paintMark;flat in vec3 root;uniform vec4 lensA,lensB;uniform vec4 orbit;flat in float fade;flat in int actor;uniform int reliefOn;uniform int iced;uniform sampler2D terrainTex;in vec3 world;in vec3 localPos;flat in float fabric;in vec3 col;in vec2 uv;flat in float mode;out vec4 frag;
+uniform int revealDJ;uniform int deep;flat in float paintMark;flat in vec3 root;uniform vec4 lensA,lensB;uniform vec4 orbit;flat in float fade;flat in int actor;uniform int reliefOn;uniform int iced;uniform sampler2D terrainTex;in vec3 world;in vec3 localPos;flat in float fabric;in vec3 col;in vec2 uv;flat in float mode;out vec4 frag;uniform vec4 eyeW;
 void main(){
  if(revealDJ!=0){
  float t=smoothstep(.06,1.8,world.z-root.z);
@@ -703,6 +704,10 @@ void main(){
  float s=fade>.97?sampleLight(depthMap,sun.xy,world,.014):castShadow(world,.014);
  s=mix(s,.62,fade*.75);
  albedo*=mix(.56,1.,s)*(.97+.08*cone(world));if(sun.z>.5)albedo+=vec3(.035,.048,.066)*s;}
+ if(eyeW.w>.5&&actor!=0&&mode==0.){
+ vec3 n=normalize(cross(dFdx(world),dFdy(world)));float g=1.-abs(dot(n,normalize(eyeW.xyz-world)));
+ if(actor==2)albedo*=1.-.42*smoothstep(.55,.97,g);
+ else{albedo+=vec3(.16,.22,.30)*smoothstep(.45,.82,g)*(1.-smoothstep(.86,.98,g));albedo*=1.-.6*smoothstep(.86,.98,g);}}
  if(reliefOn==1&&actor==2){
  vec4 hill=texture(terrainTex,(world.xy+vec2(36,27))/vec2(73.6,54.4));
  float mass=smoothstep(.06,1.30,hill.r);
@@ -876,7 +881,7 @@ void paint(){
  Uniform4f(GetUniformLocation(p,"lensB"),enabled&&lens.shadow?1:0,focusDepth,cam.y,enabled?1:0);
  Uniform1i(GetUniformLocation(p,"djMap"),5);
  Uniform4f(GetUniformLocation(p,"dj"),djOrigin.x,djOrigin.y,djOrigin.z,(djShadow&&playView&&djFrame>=0)?1.f:0.f);
- Uniform1i(GetUniformLocation(p,"deep"),depthStyle&&relief&&playView);Uniform1i(GetUniformLocation(p,"iced"),iceTime>0);Uniform1i(GetUniformLocation(p,"terrainTex"),4);Uniform1i(GetUniformLocation(p,"reliefOn"),relief&&playView);Uniform4f(GetUniformLocation(p,"orbit"),cs,sn,slope,scaleY);Uniform4f(GetUniformLocation(p,"view"),cam.x,cam.y,cw,-ch);
+ Uniform1i(GetUniformLocation(p,"deep"),depthStyle&&relief&&playView);Uniform1i(GetUniformLocation(p,"iced"),iceTime>0);Uniform1i(GetUniformLocation(p,"terrainTex"),4);Uniform1i(GetUniformLocation(p,"reliefOn"),relief&&playView&&!(fpsView&&p==modelP));Uniform4f(GetUniformLocation(p,"eyeW"),eyePos.x,eyePos.y,eyePos.z,fpsView?1.f:0.f);Uniform4f(GetUniformLocation(p,"orbit"),cs,sn,slope,scaleY);Uniform4f(GetUniformLocation(p,"view"),cam.x,cam.y,cw,-ch);
  Uniform4f(GetUniformLocation(p,"clk"),clockT,beat,fx?1:.15,metalFloor?1:0);if(p==floorP)Uniform1i(GetUniformLocation(p,"armor"),2);
  if(p==floorP)glDrawArrays(GL_TRIANGLES,0,3);}
  for(int k:{0,1,2,3,6,7,8,9,10,4,5}){
@@ -920,8 +925,8 @@ struct Body{Guest g{};V v;float age=0,base=0,tilt=0,spin=0;int style=0;};
 struct Kit {const wchar_t* name;int color;float delay,speed,life,size;};
 constexpr Kit kits[]={
  {L"Пистолет",0xffe9bf,.20f,42,1,.084f},
- {L"Калаш",0xffb043,.083f,47,.84f,.074f},
- {L"Дробовик",0xff7650,.58f,36,.36f,.091f},
+ {L"Калаш",0xffb043,.083f,141,.28f,.074f},
+ {L"Дробовик",0xff7650,.58f,108,.12f,.091f},
  {L"РПГ",0xff5129,1.10f,20,1.6f,.24f},
  {L"Плазма",0x36ffe8,.145f,30,1.1f,.22f},
  {L"Ракетница",0xf45bff,.74f,24,1.36f,.165f}};
@@ -1031,11 +1036,15 @@ void smoothAxis(float& x,float& rate,float goal,float dt,float limit){
  rate=clamp(rate,-limit,limit);x+=rate*dt;
  if(abs(x-goal)<.0004f&&abs(rate)<.002f){x=goal;rate=0;}
 }
+int side();bool akMode();extern float waveAge;
 void cameraTick(float dt){
  if(runMode()||stage==CLUB){
  float side=sat((abs(hero.x)-13.f)/18.6f);
  float turn=autoEdge&&!overview?copysignf(23*side*side*(3-2*side),hero.x):0.f;
- smoothAxis(edgeTurn,turnRate,turn,dt,29.f);
+ // On the hill the view turns so the wave always comes from the top of the screen;
+ // in the break it already swings to the next side.
+ if(stage==RIDGE&&autoEdge&&!overview){int ws=::side();turn=float((!akMode()&&waveAge>=28)?-ws:ws)*90.f;}
+ smoothAxis(edgeTurn,turnRate,turn,dt,stage==RIDGE?75.f:29.f);
  smoothAxis(trackZ,trackSpeed,foot,dt,5.f);
  }
  sizeLift+=(.075f*sat(foot/5.f)-sizeLift)*(1-expf(-dt*3.2f));
@@ -1065,11 +1074,12 @@ float ground(V p){
 void updateSurface();
 float pathHeight(V);
 float standing(const Guest& e){return e.sole<0?ground(e.p):e.sole;}
-float followFloor(float current,float target,float& velocity,float dt){
+float followFloor(float current,float target,float& velocity,float dt,float rise=1.82f){
  if(current<0){velocity=0;return target;}
  float d=target-current;
- float desired=clamp(d*10.f,-3.9f,1.82f);
- velocity+=clamp(desired-velocity,-dt*16.f,dt*12.f);
+ // Rising is fast so feet never sink into the heap; falling stays soft.
+ float desired=clamp(d*(rise>2?14.f:10.f),-3.9f,rise);
+ velocity+=clamp(desired-velocity,-dt*(rise>2?30.f:16.f),dt*(rise>2?45.f:12.f));
  if(abs(d)<.002f&&abs(velocity)<.08f){velocity=0;return target;}
  float step=velocity*dt;
  if(step*d>0&&abs(step)>abs(d)){velocity=0;return target;}
@@ -1085,9 +1095,13 @@ float ledgeSpeed(V p,V dir,float z,float speed){
  float slopeSpeed=1.68f/max(.24f,gap/.48f);
  return min(speed,slopeSpeed)*clamp(1.f-(gap-.53f)*3.8f,0.f,1.f);
 }
+float smoothHeight(V p){
+ // Averages the support envelope over 30 cm so bodies do not read as stair steps.
+ float c=pathHeight(p),a=(pathHeight(p+V{.15f,.15f})+pathHeight(p+V{-.15f,.15f})+pathHeight(p+V{.15f,-.15f})+pathHeight(p+V{-.15f,-.15f}))*.25f;
+ return max(c-.08f,.45f*c+.55f*a);}
 float floorGoal(V p,V d,float z){
- float here=pathHeight(p);
- float ahead=pathHeight(p+d*.48f);
+ float here=smoothHeight(p);
+ float ahead=smoothHeight(p+d*.48f);
  return max(here,min(z+.54f,ahead-.135f));}
 void advanceWave(){wave++;waveAge=0;spawnCD=0;}
 // Kalashnikov mode: picking the AK keeps the current side flowing with double crowd at 1.5x speed.
@@ -1124,6 +1138,8 @@ struct Moving {bool edgeFall=false;V impulse{};int reaction=0;Skeleton s;array<V
 vector<Moving> active;
 bool physical=true,lab=false,sideView=false;
 int demoIndex=0;float demoWait=0;
+double prof[8]={};Clock::time_point profT;
+#define PROF(i) {auto n_=Clock::now();prof[i]+=chrono::duration<double,milli>(n_-profT).count();profT=n_;}
 double physicsMS=0;long long physicsCount=0;int maxLive=0;
 float dot3(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;}
 Skeleton shape(V p,V up,V lateral,float twist=0){
@@ -1220,6 +1236,9 @@ void collect(Moving& a,Moving* b,const Skeleton& s){
  if(!overlap(a.s,s))return;
  for(int i=0;i<M;i++){auto l=limb[i];V p=a.s.x[l.a],q=a.s.x[l.b];
  V c=(p+q)*.5f,d=(q-p)*.5f;float e=l.r+.048f;
+ // Limb box against the other skeleton's box first: most limbs touch nothing.
+ float reach=e+.2f;
+ if(c.x+abs(d.x)+reach<s.lo.x||c.x-abs(d.x)-reach>s.hi.x||c.y+abs(d.y)+reach<s.lo.y||c.y-abs(d.y)-reach>s.hi.y||c.z+abs(d.z)+reach<s.lo.z||c.z-abs(d.z)-reach>s.hi.z)continue;
  for(int j=0;j<M;j++){
  auto m=limb[j];V u=s.x[m.a],v=s.x[m.b];float pad=e+m.r;
  if(abs(c.x-(u.x+v.x)*.5f)>pad+abs(d.x)+.5f*abs(u.x-v.x))continue;
@@ -1257,20 +1276,20 @@ void solveBones(Moving& b){
 }
 void simulate(float dt){
  if(active.empty())return;
- auto start=Clock::now();
+ auto start=Clock::now();profT=start;
  maxLive=max(maxLive,int(active.size()));
  for(auto& b:active){b.age+=dt;b.prev=b.s.x;
  for(int i=0;i<15;i++){b.vel[i].z-=dt*(b.age>.4f&&i!=0&&i<9?19.f:13.5f);b.s.x[i]+=b.vel[i]*dt;}extents(b.s);}
  pairs.clear();
  for(int i=0;i<int(active.size());i++){
  auto& a=active[i];for(int j=0;j<i;j++)collect(a,&active[j],active[j].s);
- V m=a.s.lo-V{1.65f,1.65f,0},n=a.s.hi+V{1.65f,1.65f,0};
+ V m=a.s.lo-V{.7f,.7f,0},n=a.s.hi+V{.7f,.7f,0};
  int k=cell(m),endCell=cell(n);
  for(int y=k/NX;y<=endCell/NX;y++)for(int x=k%NX;x<=endCell%NX;x++){
  auto& c=terrain[y*NX+x];if(!c.layers||c.h+.1f<a.s.lo.z)continue;
- for(const auto& r:c.frozen)collect(a,nullptr,r.rig);}
+ for(const auto& r:c.frozen)if(r.rig.hi.z+.1f>=a.s.lo.z&&r.rig.lo.z<=a.s.hi.z+.1f)collect(a,nullptr,r.rig);}
  }
- int iterations=active.size()>32?5:7;
+ PROF(7);int iterations=active.size()>48?3:active.size()>24?5:7;
  for(int it=0;it<iterations;it++){
  for(auto& b:active)solveBones(b);
  for(auto& r:pairs)separate(r);
@@ -1624,7 +1643,7 @@ void pickups(float dt){
  else if(t==7)requestSweep();else ice=2+.3f*ranks[5];
  burst(hero+Z*foot,cyan,8);
  }}
-void step(float dt){
+void step(float dt){profT=Clock::now();
  if(turning||choosing)return;
  ice=max(0.f,ice-dt);hitSound=max(0.f,hitSound-dt);voiceWait=max(0.f,voiceWait-dt);
  clockT+=dt;if(!crowdStop)age+=dt;beat=expf(-5*fmodf(clockT*2.2f,1));
@@ -1661,7 +1680,7 @@ void step(float dt){
  auto& g=guests[rng()%guests.size()];
  if(int(abs(g.seed)*1000)%5<2){float d=(g.p-hero).len();float gain=.95f*powf(sat(1-d/32.f),2.f);
  if(gain>.04f)cue(24+int(abs(g.seed)*7919)%10,gain);}}}
- if(runMode()||stage==CLUB)updateSurface();
+ PROF(0);if(runMode()||stage==CLUB)updateSurface();PROF(1);
  V move=stage==BENCH?V{}:walk();float h=ground(hero);heroSpeed=move.len()*7.6f*altitude(h);
  if(stage==RIDGE||stage==FIGHT||stage==CLUB){
  float rise=(pathHeight(hero+move*.66f)-pathHeight(hero-move*.30f))*.67f;
@@ -1686,12 +1705,15 @@ void step(float dt){
  if(stage==RIDGE)smoothAxis(mapLift,mapRate,max(0.f,peak-4.f),dt,3.f);
  V hand=hero+Z*(1.2f+foot),target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,1);
  float best=1e6;
- if(stage==RIDGE){
+ hoverOn=false;
+ if(stage==RIDGE&&!fpsView){
+ // The guest under the cursor is a target only with a clear line over the heap.
  float score=1.65f;
  for(auto& e:guests){V u=e.p+Z*(standing(e)+1);
- V projected=screenPoint(u)-V{(mouseX*2-1)*cw,(mouseY*2-1)*ch};
- if(projected.len()<score){score=projected.len();target.z=u.z;}}
- target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,target.z);
+ float off=(screenPoint(u)-V{(mouseX*2-1)*cw,(mouseY*2-1)*ch}).len();if(off>=score)continue;
+ V d=u-hand;bool blocked=false;for(float t=.08f;t<.95f&&!blocked;t+=.05f){V q=hand+d*t;blocked=q.z<pathHeight(q)-.1f;}
+ if(!blocked){score=off;hoverOn=true;hoverPos=u;best=V{d.x,d.y}.len();}}
+ target=hoverOn?hoverPos:planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,foot+1.2f);
  }
  aimLock=false;
  if(fpsView){
@@ -1705,13 +1727,19 @@ void step(float dt){
  if(blocked)continue;
  float score=off*14+dist*.35f;if(score<bestScore){bestScore=score;target=c;aimLock=true;best=dist;}}
  lockPos=target;}
- if(autoFire&&!held&&!fpsView){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
+ if(autoFire&&!held&&!fpsView&&!hoverOn){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
  V delta=target-hand;aim=atan2f(delta.y,delta.x);
+ laserOn=!fpsView&&(stage==RIDGE||stage==FIGHT);
+ if(laserOn){
+ // Thin red beam: ends on the target, or where the heap would stop the shot.
+ V u=delta.unit();float reach=hoverOn?delta.len():28.f,t=.3f;
+ for(;t<reach;t+=.12f){V q=hand+u*t;if(q.z<pathHeight(q)-.05f)break;}
+ laserA=hand+u*.35f;laserB=hand+u*min(t,reach);}
  if((held||(autoFire&&(fpsView?aimLock:best<(stage==RIDGE?8.4f:26.f))))&&fireCD<=0&&stage!=BENCH){
  fireKit(hand,delta);
  }
- pickups(dt);
- shovel(dt);
+ pickups(dt);PROF(2);
+ shovel(dt);PROF(3);
  static int head[80*64],link[4096];static float mountTo[4096];fill(begin(head),end(head),-1);
  auto wantsUp=[&](const Guest& e){return e.trip<=0&&e.roll<=0&&(e.climb>.55f||((hero-e.p).len()<6.f&&foot-standing(e)>.9f));};
  for(int i=0;i<int(guests.size());i++){
@@ -1739,19 +1767,22 @@ void step(float dt){
  if(wantsUp(o)&&(q.x*tj.x+q.y*tj.y)>0&&dz>-.5f)mountTo[j]=max(mountTo[j],standing(e)+1.3f);}}
  link[i]=head[k];head[k]=i;
  }
- if(stage!=BENCH)for(int i=0;i<int(guests.size());i++){auto& e=guests[i];
+ PROF(4);if(stage!=BENCH)for(int i=0;i<int(guests.size());i++){auto& e=guests[i];
  float goal=floorGoal(e.p,crowdStop||ice>0?V{}:e.v.unit(),max(0.f,e.sole));
  float top=i<4096?mountTo[i]:-1.f;
  e.mount=top>goal+.3f&&top<pathHeight(e.p)+4.f?top:-1.f;
  if(e.mount>0)goal=e.mount;
  // Losing the guest underneath drops a climber hard enough to trip.
  if(e.sole-goal>1.6f&&e.trip<=0&&stage==RIDGE){e.trip=TRIPT;e.tripKind=0;}
- e.sole=followFloor(e.sole,goal,e.vertical,dt);}
+ e.sole=followFloor(e.sole,goal,e.vertical,dt,6.5f);}
+ float fastest=0;for(auto& b:shots)fastest=max(fastest,kits[b.id].speed);
+ int passes=max(1,int(ceilf(fastest*dt/.35f)));float sdt=dt/passes;
+ for(int pass=0;pass<passes;pass++){
  for(int i=int(shots.size())-1;i>=0;i--){Shot& b=shots[i];
  if(b.left&&!*b.left){shots[i]=shots.back();shots.pop_back();continue;}
  float speed=kits[b.id].speed;
  if(b.id<3&&fx&&mist.size()<144&&int(age*120)%3==0)mist.push_back({b.p,b.v,0,1});
- float moveTime=min(dt,b.travel/speed);b.p+=b.v*moveTime;b.travel-=moveTime*speed;b.ttl-=dt;
+ float moveTime=min(sdt,b.travel/speed);b.p+=b.v*moveTime;b.travel-=moveTime*speed;b.ttl-=sdt;
  if(explosive(b.id)){
  bool boom=b.travel<.001f||b.ttl<=0||b.p.z<ground(b.p);
  if(!boom)for(auto& e:guests){V diff=e.p-b.p;diff.z+=standing(e)+1;if(diff.len()<.67f){boom=true;break;}}
@@ -1781,7 +1812,8 @@ void step(float dt){
    burst(b.p,cyan,3);b.ttl=0;
  }
  if(b.ttl<=0){shots[i]=shots.back();shots.pop_back();}}
- simulate(dt);
+ }
+ PROF(5);simulate(dt);PROF(6);
  for(int i=int(falls.size())-1;i>=0;i--){auto& b=falls[i];b.age+=dt;
  // Slide only while in motion. Lower poses are never moved by a new contact.
  if(b.age<.66f&&stage==RIDGE){
@@ -2130,10 +2162,10 @@ void pile(Cell& c,bool surface=false){
  // Fade only settled meshes. Their object origin is unused by the palette shader.
  float fade=0;
  if(quiet&&playView&&!mappingContact){
- float t=sat((clockT-r.settledAt-.2f)/1.65f);
+ float t=sat((clockT-r.settledAt-.4f)/2.3f);
  float distanceLOD=sat((86.f-1.8f*height/(2.f*ch))/48.f);
  float density=sat((c.h-.35f)/2.4f);
- float strength=quiet==2?1.f:min(.92f,.38f+.38f*density+.16f*distanceLOD);
+ float strength=quiet==2?1.f:min(.78f,.3f+.34f*density+.14f*distanceLOD);
  fade=strength*t*t*(3-2*t);}
  drawRig(r.rig,r.type,fade);continue;}
  person(r.p,r.yaw,r.type,.43f,pi*.5f,r.seed,true);
@@ -2155,15 +2187,14 @@ void stamp(V a,V b,V c){
  contact[j][i]=max(contact[j][i],min(top,a.z+dx*(x-a.x)+dy*(y-a.y)+margin));}
 }
 void updateSurface(){
- if(!rebuild)return;
+ static int wait=0;if(!rebuild||(++wait<4&&!testing))return;wait=0;
+ static bool near_[NX*NY];fill(begin(near_),end(near_),false);
+ for(int i=0;i<NX*NY;i++)if(dirty[i])for(int y=max(0,i/NX-3);y<=min(NY-1,i/NX+3);y++)for(int x=max(0,i%NX-3);x<=min(NX-1,i%NX+3);x++)near_[y*NX+x]=true;
  for(int i=0;i<NX*NY;i++)if(dirty[i]){
  for(int j=0;j<SUB;j++)fill_n(&contact[(i/NX)*SUB+j][(i%NX)*SUB],SUB,0.f);}
  for(int i=0;i<NX*NY;i++){
  auto& c=terrain[i];if(!c.layers)continue;
- bool isDirty=false;
- for(int y=max(0,i/NX-3);!isDirty&&y<=min(NY-1,i/NX+3);y++)
- for(int x=max(0,i%NX-3);x<=min(NX-1,i%NX+3);x++)if(dirty[y*NX+x]){isDirty=true;break;}
- if(!isDirty)continue;
+ if(!near_[i])continue;
  size_t prior[4];for(int k=0;k<4;k++)prior[k]=group[k].size();mappingContact=true;pile(c,true);mappingContact=false;
  for(int k=1;k<=3;k++)for(size_t m=prior[k];m<group[k].size();m++){
  auto& a=group[k][m];auto world=[&](int idx){
@@ -2337,6 +2368,7 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  float lower=sat((hero.y-12.f)/10.6f);
  float zoom=1+.105f*lower*lower*(3-2*lower);
  cw*=zoom;ch*=zoom;
+ if(stage==RIDGE){float back=1+.075f*min(max(0.f,trackZ),8.f);cw*=back;ch*=back;}
  float z=trackZ+clamp(foot-trackZ,-.32f,.32f);
  cam={h.x,h.y-slope*(1.09f+z)-(softCamera?lift:0.f)};
  }
@@ -2375,7 +2407,7 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  }
  if(!lab)decor();
  updateSurface();
- for(auto& c:terrain)if(c.layers&&visible(c.top.g.p,2.f+c.h*slope))pile(c);
+ for(auto& c:terrain)if(!hidePile&&c.layers&&visible(c.top.g.p,2.f+c.h*slope))pile(c);
  for(auto& a:slide)person(a.b.g.p,a.b.g.angle,a.b.g.type,.56,pi*.5,a.b.g.seed,true);
  if(cleanX<36){
  for(int i=0;i<11;i++){
@@ -2398,6 +2430,9 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  if(ice>0){V base=g.p+Z*(standing(g)+.06f);
  for(int j=0;j<4;j++){V a=base+dir(j*1.57f)*.41f;
  add(3,a+Z*.44f,X*.18f,Y*.19f,Z*(.56f+.16f*(j%2)),j%2?0x4599db:0x91eaff,2);}}}
+ if(laserOn&&!fpsView&&playView&&stage!=BENCH){
+ glowLine(laserA,laserB,.05f,0xff2a3a,.75f);spot(laserB,.22f,0xff3040,.95f);
+ if(hoverOn){spot(hoverPos-Z*(1-.03f),.62f,0xff3b4a,.95f);spot(hoverPos+Z*.1f,.55f,0xff3b4a,.32f);}}
  if(!lab&&!(fpsView&&camMode==2))person(hero+Z*foot,aim,10,sinf(clockT*14)*heroSpeed/7.6f,0,0,false,true);
  drawFX();
  for(auto& s:shots){if(s.id<3)continue;
@@ -2449,7 +2484,11 @@ void txt(float x,float y,wstring str,int c=ivory,int f=0){
 wstring n(int q){return to_wstring(q);}
 wstring dec(double f){wchar_t b[64];swprintf(b,64,L"%.1f",f);return b;}
 wstring gpuName(){auto g=gpu.substr(0,gpu.find('/'));if(g.find("NVIDIA ")==0)g.erase(0,7);return wstring(g.begin(),g.end());}
-int rows(){return stage==MENU?5:2;}
+int rows(){return stage==MENU?6:2;}
+wstring settingsPath(){wchar_t p[MAX_PATH];GetModuleFileNameW(nullptr,p,MAX_PATH);wstring d(p);return d.substr(0,d.find_last_of(L"\\")+1)+L"settings.cfg";}
+void loadSettings(){FILE* f=_wfopen(settingsPath().c_str(),L"r");if(!f)return;float v;if(fscanf(f,"mouse %f",&v)==1)mouseSens=clamp(v,.25f,3.f);fclose(f);}
+void saveSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"w");if(!f)return;fprintf(f,"mouse %.2f\n",mouseSens);fclose(f);}
+void nudgeSens(int d){mouseSens=clamp(roundf((mouseSens+.25f*d)*4)/4,.25f,3.f);saveSettings();}
 float menuTop(){return stage==MENU?302:stage==RESULT?456:354;}
 wstring shadowLabel(){
  return (lights==0?wstring(L"ВЫКЛ"):lights==1?wstring(L"СВЕТ"):lights==2?wstring(L"AO"):wstring(L"СВЕТ + AO"))+(lights?(softHigh?L"   HIGH":L"   STD"):L"");
@@ -2587,7 +2626,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.26",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.27",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2599,7 +2638,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.26":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.27":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2608,7 +2647,7 @@ void hud(){
  if(choosing){showChoice(w,h);return;}
  if(hudOff&&!panel()&&!showroom&&stage!=BENCH){
  if(runMode())lootLabels(w,h);
- float x=mouseX*w,y=mouseY*h;aimMark(x,y,w,h);rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);return;}
+ float x=mouseX*w,y=mouseY*h;if(!fpsView){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}else if(camMode==2)rect(w*.5f-1,h*.5f-1,3,3,ivory);return;}
  if(runMode()&&!pauseGame)lootLabels(w,h);
  if(!showroom){rect(w-347,151,328,67,ink,.85);
  txt(w-332,175,L"H   Тени    "+shadowLabel(),lights?cyan:gold,3);
@@ -2650,12 +2689,12 @@ void hud(){
  }else{
  txt(50,232,pauseGame?L"ПАУЗА":L"СЕТ ОКОНЧЕН",pink,1);
  txt(50,279,L"Время   "+n(age)+L" с       Выбыло   "+n(kills)+L"       На ногах   "+n(guests.size()));}
- const wchar_t* labels[]={L"01     СТЕНА   /   НОВЫЙ РЕЖИМ",L"02     НАЧАТЬ СЕТ",L"03     ОСМОТР КЛУБА",L"04     ТЕСТ ГРАФИКИ   /   30 с",L"05     ВЫХОД"};
+ const wchar_t* labels[]={L"01     СТЕНА   /   НОВЫЙ РЕЖИМ",L"02     НАЧАТЬ СЕТ",L"03     ОСМОТР КЛУБА",L"04     ТЕСТ ГРАФИКИ   /   30 с",L"",L"06     ВЫХОД"};
  for(int i=0;i<rows();i++){float y=menuTop()+i*60;bool active=focus==i;
- rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?labels[i]:i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
+ rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.26    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.27    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2692,12 +2731,13 @@ void hud(){
  txt(mid-182,99,(waveAge>=26?L"Перерыв   ":L"")+wstring(L"N   Смена стороны    Касаний ")+n(contacts),ivory,3);
  rect(mid-201,113,402*waveAge/waveDuration,3,pink);
  }
- if(runMode()){rect(w-347,118,328,30,ink,.77);txt(w-332,139,autoEdge?L"F8   Поворот у края   ВКЛ":L"F8   Поворот у края   ВЫКЛ",ivory,3);}
+ if(runMode()){rect(w-347,118,328,30,ink,.77);txt(w-332,139,autoEdge?(stage==RIDGE?L"F8   Поворот к волне   ВКЛ":L"F8   Поворот у края   ВКЛ"):(stage==RIDGE?L"F8   Поворот к волне   ВЫКЛ":L"F8   Поворот у края   ВЫКЛ"),ivory,3);}
  if(cleanX<36){rect(w*.5f-174,127,348,34,ink,.84);txt(w*.5f-161,150,L"Вал  "+n(pushed)+L"    Через верх  "+n(overTop),gold);}
  if(stage!=BENCH){
  if(canOrbit()&&!fpsView)drawDial(w,h);
- float x=mouseX*w,y=mouseY*h;aimMark(x,y,w,h);
- if(!turning&&!overDial(x,y)&&!drawer){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}
+ float x=mouseX*w,y=mouseY*h;
+ if(fpsView){if(camMode==2)rect(w*.5f-1,h*.5f-1,3,3,ivory);}
+ else if(!turning&&!overDial(x,y)&&!drawer){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}
  rect(18,h-64,min(1290.f,w-36),48,ink,.84);
  txt(30,h-34,L"WASD   Бег    ЛКМ   Огонь    F   Авто    Пробел   Рывок    C   Клининг "+(cleanCD>0?dec(cleanCD):wstring(L"OK"))+L"    Tab   Обзор    F7   Камера    F6   Скрыть всё    Esc   Пауза",ivory,3);
  // Live minimap: no entrances behind the bar.
@@ -2733,7 +2773,7 @@ void music(){
 bool panel(){return stage==MENU||stage==END||stage==RESULT||pauseGame;}
 void beginMode(Stage s){focus=0;reset(s);for(auto& v:phase)v.clear();music();}
 void chooseMenu(){
- if(stage==MENU){if(focus==4)quit=true;else beginMode(focus==0?RIDGE:focus==1?FIGHT:focus==2?CLUB:BENCH);}
+ if(stage==MENU){if(focus==5)quit=true;else if(focus==4){mouseSens=mouseSens>=2.99f?.25f:mouseSens+.25f;saveSettings();}else beginMode(focus==0?RIDGE:focus==1?FIGHT:focus==2?CLUB:BENCH);}
  else if(focus==1)beginMode(MENU);else if(pauseGame){pauseGame=false;music();}else beginMode(stage==RESULT?BENCH:FIGHT);}
 RECT old;
 void fullscreen(){
@@ -2791,6 +2831,7 @@ void action(int k){
  if(k=='Q'&&stage!=BENCH)fx=!fx;
  if(k=='M'){sound=!sound;music();}
  if(stage==MENU&&k=='P')physical=!physical;
+ if(panel()&&stage==MENU&&focus==4&&(k==VK_LEFT||k==VK_RIGHT)){nudgeSens(k==VK_RIGHT?1:-1);return;}
  if(panel()){if(k==VK_UP||k==VK_DOWN)focus=(focus+rows()+(k==VK_UP?-1:1))%rows();
  if(k==VK_RETURN)chooseMenu();if(k>='1'&&k<'1'+rows()){focus=k-'1';chooseMenu();}return;}
  if(stage==BENCH)return;
@@ -2827,7 +2868,7 @@ LRESULT CALLBACK wnd(HWND w,UINT m,WPARAM k,LPARAM l){
  mouseX=px/float(width);mouseY=py/float(height);
  if(fpsView&&!turning&&!panel()&&!choosing&&!drawer&&GetForegroundWindow()==w){
  int cx=width/2,cy=height/2;
- if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f;lookPitch=clamp(lookPitch-(py-cy)*.0024f,camMode>=3?-1.25f:-1.3f,camMode>=3?.45f:1.f);
+ if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f*mouseSens;lookPitch=clamp(lookPitch-(py-cy)*.0024f*mouseSens,camMode>=3?-1.25f:-1.3f,camMode>=3?.45f:1.f);
  POINT c={cx,cy};ClientToScreen(w,&c);SetCursorPos(c.x,c.y);}
  mouseX=mouseY=.5f;if(m==WM_LBUTTONDOWN)held=true;return 0;}
  if(turning){
@@ -2866,12 +2907,12 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.26   /   Kalash",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.27   /   Sight",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
  gpu=(char*)glGetString(GL_RENDERER);if(testing)log<<gpu<<" "<<width<<"x"<<height<<endl;
- setup();loadClub();loadBank();loadFX();fontInit();beginMode(MENU);
+ setup();loadClub();loadBank();loadSettings();loadFX();fontInit();beginMode(MENU);
  if(testing&&strstr(args,"--testmomentum")){
  beginMode(RIDGE);autoFire=false;guests.clear();spawnCD=100;
  float dt=1.f/120;
@@ -2886,13 +2927,13 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  render();hud();snap("corner"+to_string(i)+".bmp");
  float error=screenPoint(hero+Z*1.09f).len();log<<"corner "<<i<<" pivot "<<error<<" yaw "<<edgeTurn<<endl;
  if(error>.1f||abs(edgeTurn)<20)return 102;}
- beginMode(RIDGE);autoFire=false;guests.clear();spawnCD=100;hero={-6,0};
+ beginMode(RIDGE);autoFire=false;guests.clear();spawnCD=100;hero={-6,0};autoEdge=false;edgeTurn=0;
  for(int i=-3;i<=3;i++)for(int j=-2;j<=2;j++)for(int k=0;k<9-abs(i)*2;k++){
  Body b{};b.g.p={.8f*i,.8f*j};b.g.type=k;land(b);}
  keys['D']=true;float high=0,up=0,down=0;
  for(int i=0;i<960;i++){float prev=foot;step(dt);up=max(up,foot-prev);down=max(down,prev-foot);high=max(foot,high);if(i%24==0)render();}
  keys['D']=false;log<<"crest "<<high<<" final x "<<hero.x<<" up/tick "<<up<<" down/tick "<<down<<endl;
- if(up>.016||down>.034||high<1||hero.x<4)return 103;
+ autoEdge=true;if(up>.016||down>.034||high<1||hero.x<4)return 103;
  beginMode(RIDGE);guests.clear();autoFire=false;hero={0,0};spawnCD=100;
  for(int i=0;i<6;i++){Body b{};b.g.p={0,3.1f};land(b);}
  Moving probe{};probe.s=shape({.05f,3.84f,3.3f},Y,X);probe.look=2;lockPose(probe);
@@ -2930,6 +2971,23 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  for(int i=0;i<200;i++){step(1.f/120);if(find_if(booms.begin(),booms.end(),[](const Boom& b){return b.flash&&b.age<.03f;})!=booms.end())break;}
  render();hud();snap("fx_first.bmp");
  log<<"booms "<<booms.size()<<" gl "<<glGetError()<<endl;return 0;}
+ if(testing&&strstr(args,"--testperf")){
+ // Big heap + crowd in the chase camera: where the frame time goes.
+ beginMode(RIDGE);autoFire=false;crowdStop=true;
+ crowdStop=false;autoFire=true;selectKit(1);
+ for(int i=0;i<120*90;i++){step(1.f/120);inv=1;hp=100;}
+ selectKit(2);crowdStop=true;
+ {int total=0,art=0;for(auto& c:terrain){total+=c.layers;for(auto& r:c.frozen)art+=r.articulated;}log<<"heap bodies "<<total<<" articulated "<<art<<" active "<<active.size()<<" guests "<<guests.size()<<" foot "<<foot<<endl;}
+ auto timeIt=[&](){for(int i=0;i<3;i++)render();glFinish();auto t0=Clock::now();for(int i=0;i<10;i++){render();glFinish();}return chrono::duration<double,milli>(Clock::now()-t0).count()/10;};
+ for(int cm:{0,3,4}){camMode=0;while(camMode!=cm)action(VK_F7);lookYaw=pi*.5f;hero.y-=0;lookPitch=cm==3?-.38f:-.2f;
+ double all=timeIt();hideGuests=true;double ng=timeIt();hideGuests=false;hidePile=true;double np=timeIt();hidePile=false;
+ int keep=lights;lights=0;double nl=timeIt();lights=keep;
+ fill(begin(prof),end(prof),0.);crowdStop=false;
+ auto t1=Clock::now();for(int i=0;i<10;i++)step(1.f/120);double st=chrono::duration<double,milli>(Clock::now()-t1).count()/10;crowdStop=true;
+ log<<"prof";for(double p:prof)log<<" "<<p/10;log<<" pairs "<<pairs.size()<<endl;
+ log<<"cam "<<cm<<" all "<<all<<" noGuests "<<ng<<" noPile "<<np<<" noLights "<<nl<<" step "<<st<<" peak "<<foot<<endl;
+ render();snap(("perf"+to_string(cm)+".bmp").c_str());}
+ return 0;}
  if(testing&&strstr(args,"--testak")){
  beginMode(RIDGE);autoFire=false;selectKit(1);
  for(int i=0;i<120*20;i++){step(1.f/120);inv=1;hp=100;}
@@ -3005,12 +3063,13 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  return along<.95f?86:0;}
  if(testing&&strstr(args,"--teststop")){
  for(Stage mode:{RIDGE,FIGHT}){
- beginMode(mode);guests.clear();hero={};autoFire=false;aim=0;spawnCD=0;inv=0;
+ beginMode(mode);guests.clear();hero={};autoFire=false;aim=0;spawnCD=0;inv=0;autoEdge=false;edgeTurn=0;
  Guest g{};g.type=3;g.life=1;g.p={.35f,0};guests.push_back(g);
  g.p={5,0};guests.push_back(g);action(VK_F5);
  auto pose=bodyFrame(g);keys['A']=true;
  for(int i=0;i<65;i++)step(1.f/120);
  keys['A']=false;
+ log<<"stop "<<crowdStop<<" "<<guests.size()<<" x "<<hero.x<<" hp "<<hp<<" wa "<<waveAge<<" age "<<age<<" pose "<<bodyFrame(guests[1])<<"/"<<pose<<" d "<<(guests[1].p-g.p).len()<<endl;
  if(!crowdStop||guests.size()!=2||hero.x>-2||hp!=100||waveAge||age||bodyFrame(guests[1])!=pose||(guests[1].p-g.p).len()>.001)return 96;
  autoFire=true;for(int j=0;j<24;j++)step(1.f/120);autoFire=false;
  if(!kills||active.empty())return 97;

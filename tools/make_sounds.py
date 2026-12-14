@@ -9,7 +9,7 @@ OUT = Path(__file__).resolve().parents[1] / 'audio'
 # slot file: (source name part, start s, end s, peak)
 CUTS = {
     'snap':    ('Pistol_Luger_Shot_X5',        0.00, 0.95, .55),  # pistol
-    'drive':   ('AK47_catacombs',              0.44, 0.71, .32),  # AK, one shot of the burst
+    'drive':   ('AKSD0813 AK-74 spot A close', 0.178, 0.48, .30, 'lowpass=f=7000,bass=g=3:f=110'),  # AK-74, last round of a close burst (0.27)
     'slam':    ('Saiga 12',                    0.10, 1.70, .57),  # shotgun
     'launch':  ('Rocket Launcher - Shot - 04', 0.00, 2.40, .54),  # RPG
     'ion':     ('PM_SFG_VOL1_WEAPON_4_4',      0.00, 0.90, .48),  # plasma
@@ -46,12 +46,12 @@ CUTS = {
 }
 files = [p for src in sys.argv[1:] for p in glob.glob(src + '/**/*.wav', recursive=True)]
 OUT.mkdir(exist_ok=True)
-for slot, (part, a, b, peak) in CUTS.items():
+for slot, (part, a, b, peak, *af) in CUTS.items():
     found = [p for p in files if part in p]
     if not found:
         print(f'{slot:8s} skipped (source not in the given folders)'); continue
     f = found[0]
-    raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', f, '-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True).stdout
+    raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', f] + (['-af', af[0]] if af else []) + ['-ac', '1', '-ar', str(SR), '-f', 'f32le', '-'], capture_output=True).stdout
     x = np.frombuffer(raw, np.float32)[int(a * SR):int(b * SR)].astype(np.float64)
     x -= x.mean()
     n = len(x); fade_in = min(n, int(.003 * SR)); fade_out = min(n, int(max(.04, .25 * (b - a)) * SR))
