@@ -45,7 +45,7 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-bool hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
+bool hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float camDist=4.5f;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
 float VP[16],IVP[16],projScale=1;V eyePos,eyeDir{1,0,0};
 void mulMat(const float*a,const float*b,float*o){for(int c=0;c<4;c++)for(int w=0;w<4;w++){float t=0;for(int k=0;k<4;k++)t+=a[k*4+w]*b[c*4+k];o[c*4+w]=t;}}
 void invMat(const float*m,float*o){
@@ -964,7 +964,7 @@ bool runMode(){return stage==RIDGE||stage==FIGHT;}
 bool advanceRun(){return runMode()&&(!testing||demoProgress);}
 int needXP(){int n=min(12,lvl-1);return (stage==RIDGE?4:1)*(120+120*n+20*n*n);}
 float maxHP(){return 100+8*ranks[2];}
-void cue(int);void clean();
+void cue(int,float=1.f);void clean();
 void beginChoice(){
  if(choosing||xp<needXP()||!advanceRun())return;
  xp-=needXP();lvl++;held=false;choosing=true;pick=0;
@@ -1090,6 +1090,8 @@ float floorGoal(V p,V d,float z){
  float ahead=pathHeight(p+d*.48f);
  return max(here,min(z+.54f,ahead-.135f));}
 void advanceWave(){wave++;waveAge=0;spawnCD=0;}
+// Kalashnikov mode: picking the AK keeps the current side flowing with double crowd at 1.5x speed.
+bool akMode(){return gun==1&&(stage==RIDGE||stage==FIGHT);}
 
 bool dirty[NX*NY];bool rebuild=true;
 void invalidate(int i){
@@ -1450,15 +1452,16 @@ V walk(){if(fpsView){V f=dir(lookYaw),r={-sinf(lookYaw),cosf(lookYaw),0};return 
 void bound(V& p){p.x=clamp(p.x,-31.6f,31.6f);p.y=clamp(p.y,-22.4f,22.6f);}
 // Short original synth cues. Separate voices leave the looping beat uninterrupted.
 struct Voice {HWAVEOUT out=nullptr;WAVEHDR h={};short buf[132300]={};};
-Voice voices[12];vector<short> bank[20];
+Voice voices[24];vector<short> bank[34];
 void loadBank(){
  wchar_t path[2048];GetModuleFileNameW(nullptr,path,2048);wstring base(path);base.resize(base.find_last_of(wchar_t(92))+1);
- const wchar_t* names[]={L"snap",L"drive",L"slam",L"pickup",L"launch",L"ion",L"flare",L"burst",L"level",L"choose",L"ice",L"sweep",L"hit",L"impact0",L"impact1",L"impact2",L"voice0",L"voice1",L"voice2",L"voice3"};
- for(int i=0;i<20;i++){auto f=_wfopen((base+L"audio/"+names[i]+L".wav").c_str(),L"rb");if(!f)continue;
+ const wchar_t* names[]={L"snap",L"drive",L"slam",L"pickup",L"launch",L"ion",L"flare",L"burst",L"level",L"choose",L"ice",L"sweep",L"hit",L"impact0",L"impact1",L"impact2",L"voice0",L"voice1",L"voice2",L"voice3",
+ L"step0",L"step1",L"step2",L"step3",L"growl0",L"growl1",L"growl2",L"growl3",L"growl4",L"growl5",L"growl6",L"growl7",L"growl8",L"growl9"};
+ for(int i=0;i<34;i++){auto f=_wfopen((base+L"audio/"+names[i]+L".wav").c_str(),L"rb");if(!f)continue;
  char head[44];if(fread(head,1,44,f)==44&&!memcmp(head,"RIFF",4)&&!memcmp(head+36,"data",4)){
  bank[i].resize(132300);auto n=fread(bank[i].data(),2,132300,f);bank[i].resize(n);}fclose(f);}
 }
-void cue(int k){
+void cue(int k,float gain){
  if(testing||!sound||stage==BENCH)return;
  for(auto &v:voices){
  if(!v.out){WAVEFORMATEX f={WAVE_FORMAT_PCM,1,44100,88200,2,16,0};
@@ -1466,7 +1469,7 @@ void cue(int k){
  if(v.h.dwFlags&WHDR_INQUEUE)continue;
  if(v.h.dwFlags&WHDR_PREPARED)waveOutUnprepareHeader(v.out,&v.h,sizeof(v.h));
  int count=int(bank[k].size());if(count==0)return;
- memcpy(v.buf,bank[k].data(),2*count);
+ if(gain>=.999f)memcpy(v.buf,bank[k].data(),2*count);else for(int i=0;i<count;i++)v.buf[i]=short(bank[k][i]*gain);
  v.h={};v.h.lpData=(LPSTR)v.buf;v.h.dwBufferLength=count*2;
  waveOutPrepareHeader(v.out,&v.h,sizeof(v.h));waveOutWrite(v.out,&v.h,sizeof(v.h));break;}
 }
@@ -1641,13 +1644,23 @@ void step(float dt){
  }
  if(!crowdStop){
  if(stage==RIDGE){
- waveAge+=dt;if(waveAge>=waveDuration)advanceWave();
+ if(!akMode()){waveAge+=dt;if(waveAge>=waveDuration)advanceWave();}
  spawnCD-=dt;
- if(waveAge<26&&spawnCD<=0&&guests.size()<500){addGuest();spawnCD=1.f/8.4f;}
+ if((akMode()||waveAge<26)&&spawnCD<=0&&guests.size()<(akMode()?1000u:500u)){addGuest();spawnCD=1.f/(akMode()?16.8f:8.4f);}
  }
- else if(stage==FIGHT){spawnCD-=dt;if(spawnCD<=0&&guests.size()<500){addGuest();spawnCD=1.f/min(18.f,2.5f+age*.077f);}}
+ else if(stage==FIGHT){spawnCD-=dt;if(spawnCD<=0&&guests.size()<(akMode()?1000u:500u)){addGuest();spawnCD=(akMode()?.5f:1.f)/min(18.f,2.5f+age*.077f);}}
  else while(int(guests.size())<countGoal)addGuest(true);}
  advanceFX(dt);dashCD-=dt;fireCD-=dt;inv-=dt;cleanCD-=dt;
+ if(runMode()||stage==CLUB){
+ static float stepT=0,growlT=0;static int stepK=0;
+ // Hero footsteps: one boot step per stride, quieter on the top camera.
+ if(heroSpeed>1.f&&!turning){stepT-=dt*heroSpeed/7.6f;if(stepT<=0){stepT=.3f;cue(20+(stepK++%4),fpsView?.55f:.35f);}}else stepT=0;
+ // Zombie growls: only some guests growl, volume falls with distance from the hero.
+ growlT-=dt;if(growlT<=0&&!guests.empty()&&!crowdStop&&ice<=0){
+ growlT=rnd(.25f,.6f)*max(.35f,1.f-guests.size()/400.f);
+ auto& g=guests[rng()%guests.size()];
+ if(int(abs(g.seed)*1000)%5<2){float d=(g.p-hero).len();float gain=.95f*powf(sat(1-d/32.f),2.f);
+ if(gain>.04f)cue(24+int(abs(g.seed)*7919)%10,gain);}}}
  if(runMode()||stage==CLUB)updateSurface();
  V move=stage==BENCH?V{}:walk();float h=ground(hero);heroSpeed=move.len()*7.6f*altitude(h);
  if(stage==RIDGE||stage==FIGHT||stage==CLUB){
@@ -1704,9 +1717,9 @@ void step(float dt){
  for(int i=0;i<int(guests.size());i++){
  auto& e=guests[i];mountTo[i]=-1;if(i>=4096||crowdStop||ice>0)continue;V d=hero-e.p;float dist=d.len();
  if(stage==FIGHT||stage==RIDGE){
- e.v=d.unit()*((e.type==0?2.15f:3.1f+.19f*e.type)*min(1.27f,1+age*.002f));
+ e.v=d.unit()*((e.type==0?2.15f:3.1f+.19f*e.type)*min(1.27f,1+age*.002f)*(akMode()?1.5f:1.f));
  if(stage==RIDGE||stage==FIGHT){
- float base=stage==RIDGE?4.55f:e.v.len();slopeMotion(e,d.unit(),base,dt);}
+ float base=stage==RIDGE?4.55f*(akMode()?1.5f:1.f):e.v.len();slopeMotion(e,d.unit(),base,dt);}
  if(e.mount>0)e.v=e.v*.45f;
  e.p+=e.v*dt;if(e.v.len()>.05f)e.angle=atan2f(e.v.y,e.v.x);
  if(stage==RIDGE&&dist<.75&&inv<=0&&abs(standing(e)-foot)<1.2f){contacts++;inv=.57;if(advanceRun()){hp-=8;if(hp<=0){stage=END;return;}}}
@@ -1744,6 +1757,7 @@ void step(float dt){
  if(!boom)for(auto& e:guests){V diff=e.p-b.p;diff.z+=standing(e)+1;if(diff.len()<.67f){boom=true;break;}}
  if(boom){nova(b);shots[i]=shots.back();shots.pop_back();}continue;}
  V forward=V{b.v.x,b.v.y,0}.unit();
+ int pierced=0;
  while(b.ttl>0){
  int next=-1;float nearest=10;
  for(int j=0;j<int(guests.size());j++){auto& e=guests[j];V q=e.p-b.p;q.z=0;
@@ -1754,11 +1768,12 @@ void step(float dt){
  if(d<nearest){nearest=d;next=j;}}
  if(next<0)break;
  bool gone=guests[next].life<=3;
- hitGuest(next,b.id,forward*(b.id==2?shove((kits[2].life-b.ttl)*speed):b.id==0?2.8f:.48f),b.id==2||b.id==4?3:1);
+ hitGuest(next,b.id,forward*(b.id==2?shove((kits[2].life-b.ttl)*speed):b.id==0?2.8f:b.id==1?1.6f:.48f),b.id==1?max(1,guests[next].life):b.id==2||b.id==4?3:1);
+ if(b.id==1){if(++pierced>400)b.ttl=0;continue;}
  if(b.id==4){burst(b.p,b.color,9);if(novas.size()<16)novas.push_back({b.p,0,1.33f,b.color});}
  if(!b.left||--*b.left==0||!gone)b.ttl=0;
  }
- if(stage!=RIDGE&&b.ttl>0&&b.p.z<ground(b.p)){auto& c=terrain[cell(b.p)];if(c.layers){invalidate(cell(b.p));burst(b.p,gold);c.frozen.pop_back();
+ if(stage!=RIDGE&&b.id!=1&&b.ttl>0&&b.p.z<ground(b.p)){auto& c=terrain[cell(b.p)];if(c.layers){invalidate(cell(b.p));burst(b.p,gold);c.frozen.pop_back();
  if(--c.layers==0)c=Cell{};else{buried--;c.h=0;for(auto& r:c.frozen)c.h=max(c.h,r.articulated?r.rig.hi.z:r.p.z+.235f);
  auto& r=c.frozen.back();c.top.g.p=r.p;c.top.g.angle=r.yaw;c.top.g.seed=r.seed;c.top.g.type=r.type;c.top.base=r.p.z;}}b.ttl=0;}
  if(stage==RIDGE&&b.ttl>0&&b.p.z<ground(b.p)-.12f){
@@ -2344,13 +2359,18 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  V look={cosf(lookPitch)*cosf(lookYaw),cosf(lookPitch)*sinf(lookYaw),sinf(lookPitch)};
  V flat=dir(lookYaw),right={-sinf(lookYaw),cosf(lookYaw),0};
  V eye=camMode==2?hero+Z*(foot+2.05f)+flat*.22f:hero+Z*(foot+1.9f)-look*3.9f+right*1.55f+Z*.3f;
+ if(camMode==4){
+ // Halo-like: over the hero's left side, distance on the mouse wheel; pulls in when the heap blocks.
+ V target=hero+Z*(foot+1.75f);V offset=right*(-.95f)+Z*.15f;float dist=camDist;
+ for(int i=1;i<=24;i++){float t=dist*i/24;V q=target+offset*(t/dist)-look*t;if(q.z<pathHeight(q)+.45f){dist=max(1.6f,t-.5f);break;}}
+ eye=target+offset*min(1.f,dist/2.f)-look*dist;}
  if(camMode==3){
  // Megabonk-like chase: orbit the hero at 9 m, pull in when the heap blocks the view.
  V target=hero+Z*(foot+1.7f);float dist=9.f;
  for(int i=1;i<=24;i++){float t=dist*i/24;V q=target-look*t;if(q.z<pathHeight(q)+.45f){dist=max(2.2f,t-.6f);break;}}
  eye=target-look*dist;}
  eye.z=max(eye.z,pathHeight(eye)+.6f);
- buildView(eye,look,camMode==2?80.f:camMode==3?72.f:68.f,float(width)/height);
+ buildView(eye,look,camMode==2?80.f:camMode>=3?72.f:68.f,float(width)/height);
  V h=localXY(hero);cam={h.x,h.y};cw=ch=30;
  }
  if(!lab)decor();
@@ -2567,7 +2587,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.25",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.26",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2579,7 +2599,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.25":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.26":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2635,7 +2655,7 @@ void hud(){
  rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?labels[i]:i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.25    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.26    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2667,7 +2687,7 @@ void hud(){
  rect(mid-201,18,402,99,ink,.91);
  V incoming=localXY(X*side());
  const wchar_t* where=abs(incoming.x)>abs(incoming.y)*scaleY?(incoming.x<0?L"   << СЛЕВА":L"   СПРАВА >>"):(incoming.y<0?L"   СВЕРХУ":L"   СНИЗУ");
- txt(mid-182,45,L"ВОЛНА "+n(wave)+where+L"    "+n(int(ceil(waveDuration-waveAge)))+L" с",waveAge>31?pink:gold);
+ txt(mid-182,45,L"ВОЛНА "+n(wave)+where+(akMode()?wstring(L"    КАЛАШ  БЕЗ ПЕРЕРЫВА"):L"    "+n(int(ceil(waveDuration-waveAge)))+L" с"),akMode()||waveAge>31?pink:gold);
  txt(mid-182,73,L"Высота "+dec(foot)+L" м    Пик "+dec(peak)+L" м",cyan);
  txt(mid-182,99,(waveAge>=26?L"Перерыв   ":L"")+wstring(L"N   Смена стороны    Касаний ")+n(contacts),ivory,3);
  rect(mid-201,113,402*waveAge/waveDuration,3,pink);
@@ -2727,9 +2747,9 @@ void action(int k){
  if(k==VK_F8){autoEdge=!autoEdge;return;}
  if(k==VK_F7&&!panel()&&!lab&&!showroom&&(runMode()||stage==CLUB)){
  if(camMode==0){lookYaw=aim;lookPitch=-.12f;}
- // Order: top -> chase -> shoulder -> first person -> top.
- camMode=camMode==0?3:camMode==3?1:camMode==1?2:0;overview=false;
- if(camMode==3)lookPitch=-.38f;else if(camMode==1)lookPitch=-.12f;
+ // Order: top -> chase -> halo -> shoulder -> first person -> top.
+ camMode=camMode==0?3:camMode==3?4:camMode==4?1:camMode==1?2:0;overview=false;
+ if(camMode==3)lookPitch=-.38f;else if(camMode==4)lookPitch=-.2f;else if(camMode==1)lookPitch=-.12f;
  if(camMode){POINT c={width/2,height/2};ClientToScreen(win,&c);SetCursorPos(c.x,c.y);mouseX=mouseY=.5f;}
  return;}
  if(k==VK_F5&&runMode()){crowdStop=!crowdStop;return;}
@@ -2794,7 +2814,8 @@ void action(int k){
 }
 LRESULT CALLBACK wnd(HWND w,UINT m,WPARAM k,LPARAM l){
  switch(m){
- case WM_MOUSEWHEEL:if(!turning&&!choosing&&!panel()&&!lab&&!showroom&&stage!=BENCH&&!freezeScene)selectKit((gun+(GET_WHEEL_DELTA_WPARAM(k)>0?5:1))%6);return 0;
+ case WM_MOUSEWHEEL:if(camMode==4&&fpsView){camDist=clamp(camDist*(GET_WHEEL_DELTA_WPARAM(k)>0?.86f:1.16f),1.8f,14.f);return 0;}
+ if(!turning&&!choosing&&!panel()&&!lab&&!showroom&&stage!=BENCH&&!freezeScene)selectKit((gun+(GET_WHEEL_DELTA_WPARAM(k)>0?5:1))%6);return 0;
  case WM_CLOSE:quit=true;return 0;
  case WM_SIZE:if(LOWORD(l)&&HIWORD(l)){width=LOWORD(l);height=HIWORD(l);sz=clamp(min(width/1152.f,height/720.f),.55f,1.8f);}return 0;
  case WM_GETMINMAXINFO:((MINMAXINFO*)l)->ptMinTrackSize={960,610};return 0;
@@ -2806,7 +2827,7 @@ LRESULT CALLBACK wnd(HWND w,UINT m,WPARAM k,LPARAM l){
  mouseX=px/float(width);mouseY=py/float(height);
  if(fpsView&&!turning&&!panel()&&!choosing&&!drawer&&GetForegroundWindow()==w){
  int cx=width/2,cy=height/2;
- if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f;lookPitch=clamp(lookPitch-(py-cy)*.0024f,camMode==3?-1.25f:-1.3f,camMode==3?.45f:1.f);
+ if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f;lookPitch=clamp(lookPitch-(py-cy)*.0024f,camMode>=3?-1.25f:-1.3f,camMode>=3?.45f:1.f);
  POINT c={cx,cy};ClientToScreen(w,&c);SetCursorPos(c.x,c.y);}
  mouseX=mouseY=.5f;if(m==WM_LBUTTONDOWN)held=true;return 0;}
  if(turning){
@@ -2845,7 +2866,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.25   /   Swarm",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.26   /   Kalash",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -2909,6 +2930,13 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  for(int i=0;i<200;i++){step(1.f/120);if(find_if(booms.begin(),booms.end(),[](const Boom& b){return b.flash&&b.age<.03f;})!=booms.end())break;}
  render();hud();snap("fx_first.bmp");
  log<<"booms "<<booms.size()<<" gl "<<glGetError()<<endl;return 0;}
+ if(testing&&strstr(args,"--testak")){
+ beginMode(RIDGE);autoFire=false;selectKit(1);
+ for(int i=0;i<120*20;i++){step(1.f/120);inv=1;hp=100;}
+ int crowd=int(guests.size());float w0=waveAge;
+ guests.clear();for(int i=0;i<12;i++){addGuest(true);guests.back().p=hero+dir(aim)*(2.f+i*1.1f);guests.back().life=3;}
+ crowdStop=true;fireKit(hero+Z*(foot+1.2f),dir(aim)*20);int before=int(guests.size());for(int i=0;i<120;i++)step(1.f/120);
+ log<<"ak crowd after 20s "<<crowd<<" waveAge "<<w0<<" wave "<<wave<<" line killed "<<before-int(guests.size())<<" of 12"<<endl;return 0;}
  if(testing&&strstr(args,"--teststress")){
  // 2000 guests: render cost with and without the far LOD, chase camera.
  beginMode(RIDGE);action(VK_F7);
@@ -2958,6 +2986,9 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  render();hud();snap("view_top.bmp");
  action(VK_F7);if(camMode!=3)return 80;
  for(int i=0;i<3;i++)step(1.f/120);render();hud();snap("view_chase.bmp");
+ action(VK_F7);if(camMode!=4)return 86;
+ for(int i=0;i<3;i++)step(1.f/120);render();hud();snap("view_halo.bmp");
+ camDist=2.2f;render();hud();snap("view_halo_near.bmp");camDist=11;render();hud();snap("view_halo_far.bmp");camDist=4.5f;
  action(VK_F7);if(camMode!=1)return 81;
  for(int i=0;i<3;i++)step(1.f/120);render();hud();snap("view_shoulder.bmp");
  action(VK_F7);if(camMode!=2)return 82;
@@ -2965,9 +2996,9 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  lookPitch=-.35f;render();hud();snap("view_first_down.bmp");lookPitch=-.1f;
  action(VK_F6);if(!hudOff)return 83;render();hud();snap("view_first_clean.bmp");
  lookYaw+=pi*.5f;render();hud();snap("view_first_turn.bmp");
- action(VK_F7);action(VK_F7);action(VK_F7);if(camMode!=1)return 84;render();hud();snap("view_shoulder_clean.bmp");
+ action(VK_F7);action(VK_F7);action(VK_F7);action(VK_F7);if(camMode!=1)return 84;render();hud();snap("view_shoulder_clean.bmp");
  action(VK_F6);action(VK_F7);action(VK_F7);if(camMode!=0||hudOff)return 85;
- action(VK_F7);action(VK_F7);
+ action(VK_F7);action(VK_F7);action(VK_F7);
  V start=hero;crowdStop=true;guests.clear();lookYaw=.7f;keys['W']=true;for(int i=0;i<60;i++)step(1.f/120);keys['W']=false;
  V moved=hero-start;float along=(moved.x*cosf(.7f)+moved.y*sinf(.7f))/max(.001f,moved.len());
  log<<"walk along view "<<along<<" dist "<<moved.len()<<" gl "<<glGetError()<<endl;

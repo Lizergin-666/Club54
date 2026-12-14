@@ -1,5 +1,5 @@
 """Download chosen files from Sonniss GDC torrents (file priorities, nothing else).
-py -3 -I pick_sonniss.py TORRENT_DIR OUT_DIR"""
+py -3 -I pick_sonniss.py TORRENT_DIR OUT_DIR [WANT.json]"""
 import libtorrent as lt, sys, time, glob, os, warnings
 warnings.filterwarnings('ignore')
 WANT = {
@@ -25,6 +25,8 @@ WANT = {
  'license26': 'License - GDC Game Audio.pdf',
 }
 tdir, out = sys.argv[1], sys.argv[2]
+if len(sys.argv) > 3:
+    import json; WANT = json.load(open(sys.argv[3], encoding='utf8'))
 os.makedirs(out, exist_ok=True)
 ses = lt.session({'listen_interfaces': '0.0.0.0:6891', 'enable_dht': True})
 handles, found = [], {}

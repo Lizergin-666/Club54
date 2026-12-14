@@ -20,3 +20,11 @@
 | pickup.wav | Подбор | GDC 2026 · Cinematic Sound Design · Ting Coins |
 | ice.wav | Лёд | GDC 2026 · Epic Stock Media Tower Defense · Skill Freeze Shatter 03 |
 | sweep.wav | Клининг-машина | GDC 2026 · Epic Stock Media Tower Defense · Robot Motor Servo 04 |
+
+## 0.26
+- step0–3: Tovusound, Edward Foleyart Collection Add-On Extended Footsteps — 015_Foley_Footsteps_Asphalt_Boot_Walk_Fast_Run_Jog_Close (GDC 2017).
+- growl0–2: Coll Anderson, Monster Zombie Vocal — EFX SD Aggressive Zombie 32 C (GDC).
+- growl3–4: Coll Anderson — EFX SD Rage Monster 13 B (GDC). growl5: EFX SD Aggressive Zombie 02 C (GDC).
+- growl6: SmartSoundFX, Monsters — ZOMBIE Idle 04 (GDC 2020).
+- growl7: MatiasMacSD, INFECTED ZONE — ZombieVocalizationsGeneral_003 (GDC 2016).
+- growl8–9: 344 Audio, Zombie Specimens Vol. 2 — Test Subject 2 12, Test Subject 4 05 (GDC 2023).
