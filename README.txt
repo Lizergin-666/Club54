@@ -149,7 +149,7 @@ T повторяет тест, B возвращает в клуб. G остан�
 На расстоянии игра уменьшает детализацию сетки для экономии ресурсов.
 Материалы CC0 1.0
 https://creativecommons.org/publicdomain/zero/1.0/
-Тела гостей — Adobe Mixamo, персонажи Brian и Megan (бесплатно для игр, без отчислений;
+Тела гостей — Adobe Mixamo, персонажи Brian, Megan, Remy, James, Leonard, Louise, Kate и Sophie (бесплатно для игр, без отчислений;
 сырые файлы не распространяются), запечены в club.dat, moves.dat и far.dat.
 https://www.mixamo.com
 Скелет и позы — Quaternius, Universal Base Characters Standard (CC0)

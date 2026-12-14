@@ -290,7 +290,34 @@ bool quartet=true,metalFloor=true;
 int clip=1,detailed=0;
 constexpr int BASEF=236,CLIMBF=236,SLIDEF=272,CRAWLF=288,TRIPF=318,SLIPF=348,STANDF=376,FRAMES=412;
 constexpr float TRIPT=2.6f;bool farLOD=true;
-struct Dancer{GLuint va;int nv,ni;vector<Inst> poses[FRAMES];V anchors[FRAMES][15];V shoes[FRAMES][2];} dancers[6];
+struct Dancer{GLuint va;int nv,ni;vector<Inst> poses[FRAMES];V anchors[FRAMES][15];V shoes[FRAMES][2];} dancers[6+3*6];
+// Bodies 0/1 are Brian and Megan (club.dat). Bodies 2.. come from people.dat: near, crowd, far mesh each.
+int extraBodies=0,bodySex[8]={0,1};
+Dancer& meshOf(int body,int lod){return body<2?dancers[body+2*lod]:dancers[6+3*(body-2)+lod];}
+int bodyOf(int look){
+ // Remy, James, Leonard, Louise, Kate, Sophie are bodies 2..7. Looks 0, 7 and the DJ/staff stay Brian/Megan.
+ static const int want[12]={0,1,2,3,5,6,4,0,7,2,0,0};
+ int sex=look==1||look==4||look==5||look==8,b=want[look<0||look>11?0:look];
+ return b>=2&&b-2<extraBodies&&bodySex[b]==sex?b:sex;}
+void uploadMesh(Dancer& d,const vector<unsigned short>& ix,const vector<short>& data,bool shoes){
+ if(shoes)for(int f=0;f<FRAMES;f++)for(int side=0;side<2;side++){
+ float bottom=1e3;V sum{};int count=0;
+ for(int pass=0;pass<2;pass++)for(int i=0;i<d.nv;i++){
+ auto pt=&data[(size_t(f)*d.nv+i)*10];
+ if(pt[8]>2000||int(pt[7]>0)!=side)continue;
+ float z=pt[2]*.0001f;
+ if(!pass)bottom=min(bottom,z);
+ else if(z<bottom+.038f){sum+=V{pt[0]*.0001f,pt[1]*.0001f,0};count++;}}
+ V q=count?sum*(1.f/count):d.anchors[f][13+side];q.z=count?bottom:0;d.shoes[f][side]=q;}
+ GenVertexArrays(1,&d.va);BindVertexArray(d.va);
+ GLuint vb,eb;GenBuffers(1,&eb);BindBuffer(GL_ELEMENT_ARRAY_BUFFER,eb);
+ BufferData(GL_ELEMENT_ARRAY_BUFFER,ix.size()*2,ix.data(),GL_STATIC_DRAW);
+ GenBuffers(1,&vb);BindBuffer(GL_ARRAY_BUFFER,vb);BufferData(GL_ARRAY_BUFFER,data.size()*2,data.data(),GL_STATIC_DRAW);
+ for(int i:{0,1,7}){EnableVertexAttribArray(i);VertexAttribPointer(i,i==7?1:3,GL_SHORT,false,20,(void*)(size_t)(i==7?12:i*6));}
+ EnableVertexAttribArray(8);VertexAttribPointer(8,3,GL_SHORT,false,20,(void*)14);
+ BindBuffer(GL_ARRAY_BUFFER,ib);
+ EnableVertexAttribArray(9);VertexAttribPointer(9,3,GL_FLOAT,false,sizeof(Inst),(void*)64);VertexAttribDivisor(9,1);
+ for(int i=2;i<=6;i++){EnableVertexAttribArray(i);VertexAttribPointer(i,i==6?4:3,GL_FLOAT,false,sizeof(Inst),(void*)(size_t)((i-2)*12));VertexAttribDivisor(i,1);}}
 // The DJ alone has one streamed pose. All crowd meshes stay immutable.
 GLuint djVA,djVB; vector<short> neutral,posed,jog;vector<Inst> djDraw;
 GLuint boneTex;vector<float> boneRows;
@@ -366,6 +393,22 @@ void loadClub(){
  EnableVertexAttribArray(9);VertexAttribPointer(9,3,GL_FLOAT,false,sizeof(Inst),(void*)64);VertexAttribDivisor(9,1);
  for(int i=2;i<=6;i++){EnableVertexAttribArray(i);VertexAttribPointer(i,i==6?4:3,GL_FLOAT,false,sizeof(Inst),(void*)(size_t)((i-2)*12));VertexAttribDivisor(i,1);}}
  if(g)fclose(g);}
+ if(farLOD){FILE* q=openFile(L"people.dat");char tag[4];int cnt=0;
+ if(q&&fread(tag,1,4,q)==4&&!memcmp(tag,"PPL1",4)&&fread(&cnt,4,1,q)==1)
+ for(int b=0;b<cnt&&b<6;b++){int sex=0;bool ok=fread(&sex,4,1,q)==1;
+ for(int lod=0;lod<3&&ok;lod++){auto& d=dancers[6+3*b+lod];int nv=0,ni=0;
+ ok=fread(&nv,4,1,q)==1&&fread(&ni,4,1,q)==1&&nv>0&&nv<32000&&ni>0&&ni<150000;if(!ok)break;
+ vector<unsigned short> ix(ni);vector<short> data(size_t(FRAMES)*nv*10);size_t base=lod==2?FRAMES:BASEF;
+ ok=fread(ix.data(),2,ni,q)==size_t(ni)&&fread(data.data(),2,base*nv*10,q)==base*nv*10;
+ if(ok&&lod<2)ok=fread(d.anchors,12*15,BASEF,q)==BASEF;
+ if(ok&&lod==1){int nv2=0,n=0;ok=fread(&nv2,4,1,q)==1&&fread(&n,4,1,q)==1&&nv2==nv&&n==FRAMES-BASEF&&fread(&data[size_t(BASEF)*nv*10],2,size_t(n)*nv*10,q)==size_t(n)*nv*10&&fread(d.anchors[BASEF],12*15,n,q)==size_t(n);}
+ if(!ok)break;
+ if(lod==0)for(int i=BASEF;i<FRAMES;i++){int src=i>=SLIDEF&&i<CRAWLF?200+(i-SLIDEF)*2:168+(i-BASEF)%32;
+ copy_n(&data[size_t(src)*nv*10],nv*10,&data[size_t(i)*nv*10]);memcpy(d.anchors[i],d.anchors[src],sizeof(d.anchors[i]));}
+ if(lod==2){auto& low=dancers[6+3*b+1];memcpy(d.anchors,low.anchors,sizeof(d.anchors));memcpy(d.shoes,low.shoes,sizeof(d.shoes));}
+ d.nv=nv;d.ni=ni;uploadMesh(d,ix,data,lod<2);}
+ if(!ok)break;bodySex[2+b]=sex;extraBodies=b+1;}
+ if(q)fclose(q);}
  BindVertexArray(0);
  f=openFile(L"plate.bmp");if(!f)throw string("Missing plate.bmp");
  unsigned char header[54];read(header,54);unsigned int offset;memcpy(&offset,header+10,4);fseek(f,offset,SEEK_SET);
@@ -392,7 +435,8 @@ void peoplePass(bool mainView){
  if(mainView)glStencilFunc(GL_ALWAYS,i==138?0:1,1);
  // Shadow LOD: corpses cast their shadow with the coarse mesh.
  int di=int(&d-dancers);
- if(!mainView&&i==138&&farLOD&&(di==2||di==3)){auto& c=dancers[di+2];BindVertexArray(c.va);BindBuffer(GL_ARRAY_BUFFER,ib);
+ int fi=di==2||di==3?di+2:di>=6&&(di-6)%3==1?di+1:-1;
+ if(!mainView&&i==138&&farLOD&&fi>=0&&dancers[fi].va){auto& c=dancers[fi];BindVertexArray(c.va);BindBuffer(GL_ARRAY_BUFFER,ib);
  DrawElementsInstancedBaseVertex(GL_TRIANGLES,c.ni,GL_UNSIGNED_SHORT,0,v.size(),i*c.nv);BindVertexArray(d.va);continue;}
  DrawElementsInstancedBaseVertex(GL_TRIANGLES,d.ni,GL_UNSIGNED_SHORT,0,v.size(),i*d.nv);
  }
@@ -1234,7 +1278,7 @@ void rigMesh(const Skeleton& sk,int look,int cloth,float fade=0){
  if(row>=16384)return;
  // Distance LOD for corpses: the coarse crowd mesh (150 vertices instead of 892) away from the view centre.
  bool coarse=farLOD&&!lab&&playView&&(fpsView?(sk.x[0]-eyePos).len()>heapLOD*1.4f:(sk.x[0]-hero).len()>heapLOD*topZoom);
- auto& mesh=dancers[sex+(lab?0:coarse?4:2)];(coarse?rigCoarse:rigFull)++;
+ auto& mesh=meshOf(bodyOf(look),lab?0:coarse?2:1);(coarse?rigCoarse:rigFull)++;
  auto& x=sk.x;auto& rest=mesh.anchors[138];
  V up=(x[1]-x[0]).unit(),side=(x[4]-x[3]).unit(),front=cross(side,up).unit();
  side=cross(up,front).unit();
@@ -1265,7 +1309,7 @@ void drop(Guest g,V push,int style){
  V p=g.p+Z*(.93f+standing(g));
  Moving b;b.impulse=push;b.reaction=style;b.s=shape(p,Z,v,sinf(g.seed)*.14f);b.look=g.type;b.seed=g.seed;b.s.paint=g.paint;
  V facing=dir(g.angle),lat=cross(Z,facing);
- auto& pose=dancers[2+femaleLook(g.type)].anchors[bodyFrame(g)];
+ auto& pose=meshOf(bodyOf(g.type),1).anchors[bodyFrame(g)];
  for(int i=0;i<15;i++){auto q=pose[i];
  b.s.x[i]=g.p+Z*(standing(g)+q.z*heightScale(g.type))+(facing*q.x-lat*q.y)*widthScale(g.type);}
  p=b.s.x[0];
@@ -2121,7 +2165,7 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
 
  V axis=Z+u*(frame>=200?0.f:tilt*.29f);if(dj&&!showroom)axis+=playerLean;
  bool farMesh=farLOD&&!dj&&!staff&&!showroom&&!lab&&walking&&(fpsView?(p-eyePos).len()>20.f:guests.size()>300&&(p-hero).len()>12.f);
- auto& d=dancers[femaleLook(id)+(farMesh?4:heroClimb?2:(showroom||dj||staff||lab||(p-hero).len()<4.f)?0:2)];
+ auto& d=meshOf(bodyOf(id),farMesh?2:heroClimb?1:(showroom||dj||staff||lab||(p-hero).len()<4.f)?0:1);
  if(dj&&!showroom&&!classic){w*=1+sizeLift;h*=1+sizeLift;}
  V bob{};
  if(dj&&!showroom&&!heroClimb){bob=animateDJ(d,u,v);p+=axis*(bob.z*h)-v*(bob.y*w);}
@@ -2843,7 +2887,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.35":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.36":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2901,7 +2945,7 @@ void hud(){
  else if(slotsOpen)txt(50,menuTop()-18,slotsOpen==1?L"СОХРАНИТЬ   /   выбери слот":L"ЗАГРУЗИТЬ   /   выбери слот",gold,3);
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.35    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.36    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  if(slotFlash>nowS())txt(640,200,slotNote,cyan,3);
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
@@ -3165,7 +3209,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.35   /   Faces",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.36   /   Crowd",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");

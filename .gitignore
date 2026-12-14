@@ -1,5 +1,7 @@
 /club.dat
 /club.dat.tmp
+/people.dat
+/people.dat.tmp
 /check.txt
 /*.bmp
 !/plate.bmp

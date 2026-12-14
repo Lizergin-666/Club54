@@ -41,6 +41,8 @@ def pose(d,anim=None,time=0):
 import os
 MESH=Path(os.environ.get('BAKE_MESH','D:/Python1/_moved_from_c/Downloads/mixamo/bodies'))
 BODY=('Brian_9000','Megan_9000')
+if os.environ.get('BAKE_BODY'):BODY=(os.environ['BAKE_BODY'],)*2   # tools/bake_people.py: one extra character
+SEXES=[int(c) for c in os.environ.get('BAKE_SEX','01')]
 MAPB={'Hips':'pelvis','Spine':'spine_01','Spine1':'spine_02','Spine2':'spine_03','Neck':'neck_01','Head':'Head'}
 for s_,t_ in (('Left','l'),('Right','r')):
  MAPB.update({s_+'Shoulder':'clavicle_'+t_,s_+'Arm':'upperarm_'+t_,s_+'ForeArm':'lowerarm_'+t_,s_+'Hand':'hand_'+t_,s_+'UpLeg':'thigh_'+t_,s_+'Leg':'calf_'+t_,s_+'Foot':'foot_'+t_,s_+'ToeBase':'ball_'+t_})
@@ -152,7 +154,7 @@ def model(female,low):
  out.write(np.array(anchor,dtype='<f4').tobytes())
 with open('club.dat','wb') as out:
  for low in (False,True):
-  for f in (0,1):model(f,low)
+  for f in SEXES:model(f,low)
 Path('LICENSE-Characters.txt').write_bytes(read(b,'License_Standard.txt'))
 Path('LICENSE-Animations.txt').write_bytes(read(a,'License.txt'))
 

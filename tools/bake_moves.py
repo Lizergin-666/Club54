@@ -41,5 +41,5 @@ def pose_mix(d,src,time):
  for i in d['scenes'][0]['nodes']:rec(i,np.eye(4,dtype='f'))
  return out
 with open(os.environ.get('BAKE_OUT','moves.dat'),'wb') as out:
- for f in (0,1):model(f,True)
+ for f in SEXES:model(f,True)
 print('moves.dat written')

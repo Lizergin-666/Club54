@@ -13,7 +13,7 @@ exec(compile(code,'bake.py','exec'),{'SRC':src,'__name__':'bake'})
 env=dict(os.environ,BAKE_CELL=CELL,BAKE_OUT='far_moves.tmp')
 subprocess.run([sys.executable,str(here/'bake_moves.py'),str(src),mix],check=True,env=env)
 b=open('far_base.tmp','rb').read();m=open('far_moves.tmp','rb').read();o=bytearray();pb=pm=0
-for sex in range(2):
+for sex in range(len(os.environ.get('BAKE_SEX','01'))):
  nv,ni=struct.unpack_from('<ii',b,pb);pb+=8;idx=b[pb:pb+ni*2];pb+=ni*2
  base=b[pb:pb+236*nv*20];pb+=236*nv*20+236*15*12
  nv2,n=struct.unpack_from('<ii',m,pm);pm+=8;assert nv2==nv,(nv,nv2)
