@@ -167,3 +167,6 @@ g++ -std=c++17 -O3 -static -s -mwindows source/club.cpp -o DiscoMortis.exe -lope
 NumPy и два архива Standard с оригинальными именами в папке Downloads.
 Запустите python source/bake.py из каталога игры.
 Проверки --testfeet, --testlooks, --testrig, --testridge, --teststill и --testbench создают check.txt и BMP в текущем каталоге.
+
+Quaternius, Universal Animation Library 2 (CC0) — карабканье и съезд, moves.dat
+https://quaternius.itch.io/universal-animation-library-2

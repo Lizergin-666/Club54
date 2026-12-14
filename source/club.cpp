@@ -45,7 +45,7 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-int camMode=0;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
+float heroGrade=0;int camMode=0;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
 float VP[16],IVP[16],projScale=1;V eyePos,eyeDir{1,0,0};
 void mulMat(const float*a,const float*b,float*o){for(int c=0;c<4;c++)for(int w=0;w<4;w++){float t=0;for(int k=0;k<4;k++)t+=a[k*4+w]*b[c*4+k];o[c*4+w]=t;}}
 void invMat(const float*m,float*o){
@@ -281,7 +281,8 @@ void lampUniforms(GLuint p){Uniform1i(GetUniformLocation(p,"bones"),3);
 GLuint plate;
 bool quartet=true,metalFloor=true;
 int clip=1,detailed=0;
-struct Dancer{GLuint va;int nv,ni;vector<Inst> poses[236];V anchors[236][15];V shoes[236][2];} dancers[4];
+constexpr int BASEF=236,CLIMBF=236,SLIDEF=272,FRAMES=288;
+struct Dancer{GLuint va;int nv,ni;vector<Inst> poses[FRAMES];V anchors[FRAMES][15];V shoes[FRAMES][2];} dancers[4];
 // The DJ alone has one streamed pose. All crowd meshes stay immutable.
 GLuint djVA,djVB; vector<short> neutral,posed,jog;vector<Inst> djDraw;
 GLuint boneTex;vector<float> boneRows;
@@ -295,9 +296,20 @@ void loadClub(){
  read(&d.nv,4);read(&d.ni,4);
  if(d.nv<1||d.nv>32000||d.ni<1||d.ni>150000)throw string("Bad mesh");
  vector<unsigned short> ix(d.ni);read(ix.data(),ix.size()*2);
- vector<short> data(236*d.nv*10);read(data.data(),data.size()*2);read(d.anchors,sizeof(d.anchors));
+ vector<short> data(BASEF*d.nv*10);read(data.data(),data.size()*2);read(d.anchors,BASEF*15*sizeof(V));
+ {// Climb and slide frames for the crowd meshes. Without moves.dat they reuse crouch and roll.
+ int k=int(&d-dancers);data.resize(size_t(FRAMES)*d.nv*10);bool ok=false;
+ if(k>=2){FILE* m=openFile(L"moves.dat");
+ if(m){int nv=0,n=0;long skip=0;
+ for(int s=0;s<=k-2&&!ok;s++){fseek(m,skip,SEEK_SET);
+ if(fread(&nv,4,1,m)!=1||fread(&n,4,1,m)!=1)break;
+ if(s<k-2){skip+=8+long(n)*nv*20+long(n)*15*12;continue;}
+ ok=nv==d.nv&&n==FRAMES-BASEF&&fread(&data[size_t(BASEF)*d.nv*10],2,size_t(n)*nv*10,m)==size_t(n)*nv*10&&fread(d.anchors[BASEF],12*15,n,m)==size_t(n);}
+ fclose(m);}}
+ if(!ok)for(int i=BASEF;i<FRAMES;i++){int src=i<SLIDEF?168+(i-CLIMBF)%32:200+(i-SLIDEF)*2;
+ copy_n(&data[size_t(src)*d.nv*10],d.nv*10,&data[size_t(i)*d.nv*10]);memcpy(d.anchors[i],d.anchors[src],sizeof(d.anchors[i]));}}
  // Average the lowest sole vertices per side in each baked animation.
- for(int f=0;f<236;f++)for(int side=0;side<2;side++){
+ for(int f=0;f<FRAMES;f++)for(int side=0;side<2;side++){
  float bottom=1e3;V sum{};int count=0;
  for(int pass=0;pass<2;pass++)for(int i=0;i<d.nv;i++){
  auto pt=&data[(f*d.nv+i)*10];
@@ -347,7 +359,7 @@ void peoplePass(bool mainView){
 
  for(auto& d:dancers){
  BindVertexArray(d.va);
- for(int i=0;i<236;i++){auto& v=d.poses[i];if(v.empty())continue;
+ for(int i=0;i<FRAMES;i++){auto& v=d.poses[i];if(v.empty())continue;
  BindBuffer(GL_ARRAY_BUFFER,ib);BufferData(GL_ARRAY_BUFFER,v.size()*sizeof(Inst),v.data(),GL_STREAM_DRAW);
  // Frame 138 is the pile rig. Only visible living fragments bypass focus blur.
  if(mainView)glStencilFunc(GL_ALWAYS,i==138?0:1,1);
@@ -1119,6 +1131,8 @@ int guestFrame(int id,float seed){
 int bodyFrame(const Guest& g){
  if(stage!=RIDGE&&stage!=FIGHT)return guestFrame(g.type,g.seed);
  if(g.roll>0)return 200+clamp(int((1-g.roll/.78f)*36),0,35);
+ if(g.climb>.97f)return CLIMBF+int(fmodf(g.phase+abs(g.seed)*.31f,1.f)*36)%36;
+ if(g.climb<-.74f)return SLIDEF+int(fmodf(clockT*14+abs(g.seed)*5,16.f));
  int start=g.crouched?168:(g.type%3==0?118:90);
  int n=g.crouched?32:(g.type%3==0?20:28);
  return start+int(fmodf(g.phase+abs(g.seed)*.31f,1.f)*n)%n;}
@@ -1220,7 +1234,7 @@ void simulate(float dt){
  auto start=Clock::now();
  maxLive=max(maxLive,int(active.size()));
  for(auto& b:active){b.age+=dt;b.prev=b.s.x;
- for(int i=0;i<15;i++){b.vel[i].z-=dt*13.5f;b.s.x[i]+=b.vel[i]*dt;}extents(b.s);}
+ for(int i=0;i<15;i++){b.vel[i].z-=dt*(b.age>.4f&&i!=0&&i<9?19.f:13.5f);b.s.x[i]+=b.vel[i]*dt;}extents(b.s);}
  pairs.clear();
  for(int i=0;i<int(active.size());i++){
  auto& a=active[i];for(int j=0;j<i;j++)collect(a,&active[j],active[j].s);
@@ -1248,11 +1262,13 @@ void simulate(float dt){
  v.x=v.x*k+b.impulse.x*(1-k);v.y=v.y*k+b.impulse.y*(1-k);
  v.z=b.reaction==3?min(-.7f,v.z*.2f-1.2f):b.reaction==4?5.35f+v.z*.16f:.18f*b.impulse.len()+v.z*.095f;
  }
- if(b.s.x[j].z<radius[j]+.002f){v.x*=.68f;v.y*=.68f;contact=true;}
- if(v.z>b.vel[j].z+.025f)contact=true;
- b.vel[j]=v*(b.age>.58f?.919f:.989f);energy+=dot3(v,v);}
- if(contact&&energy<1.45f)b.quiet+=dt;else b.quiet=0;
- if((b.quiet>.15f&&b.age>.45f)||(b.age>2.25f&&contact&&energy<10.f)){
+ bool touch=b.s.x[j].z<radius[j]+.002f||v.z>b.vel[j].z+.025f;
+ if(b.s.x[j].z<radius[j]+.002f){v.x*=.68f;v.y*=.68f;}
+ if(touch)contact=true;
+ // Supported points lose energy fast; hanging limbs keep sagging under gravity.
+ b.vel[j]=v*(b.age<.58f?.989f:touch?.94f:.988f);energy+=dot3(v,v);}
+ if(contact&&energy<1.2f)b.quiet+=dt;else b.quiet=0;
+ if((b.quiet>.45f&&b.age>1.3f)||(b.age>4.5f&&contact&&energy<10.f)){
  lockPose(b);b=active.back();active.pop_back();}
  }
  physicsMS+=chrono::duration<double,milli>(Clock::now()-start).count();physicsCount++;
@@ -1278,7 +1294,7 @@ void burst(V p,int color,int n=10){for(int i=0;i<n&&sparks.size()<1300;i++)
  sparks.push_back({p,dir(rnd(0,6.28))*rnd(1,6)+Z*rnd(1,6),rnd(.17,.57),i%3?color:gold});}
 void knock(int i,V push,int style){
  Guest g=guests[i];guests[i]=guests.back();guests.pop_back();
- if(physical&&active.size()<52){drop(g,push,style);return;}
+ if(physical&&active.size()<72){drop(g,push,style);return;}
  if(falls.size()>=32){land(falls.front());falls.erase(falls.begin());}
  Body b;b.g=g;b.g.p.z=standing(g);b.style=style;b.v=push+Z*(style==4?5.7f:style==2?.31f*push.len():style==3?-1.2f:.6f);b.spin=rnd(-2.3,2.3);b.g.angle=atan2f(push.y,push.x);falls.push_back(b);}
 void addGuest(bool inside=false){
@@ -1431,10 +1447,11 @@ void cue(int k){
  waveOutPrepareHeader(v.out,&v.h,sizeof(v.h));waveOutWrite(v.out,&v.h,sizeof(v.h));break;}
 }
 void clean(){if(cleanCD<=0){cue(11);clearLoad();cleanX=-35;cleanY=hero.y;cleanCD=12;}}
-float altitude(float height){return .38f+.62f/(1+.24f*max(0.f,height));}
+float altitude(float height){return .7f+.3f/(1+.24f*max(0.f,height));}
 float hill(float h,float rise,bool npc){
- float climb=max(0.f,rise);
- return altitude(h)*(1.f+.46f*sat(-rise*1.6f))*max(.29f,1.f/(1+(npc?1.85f:1.14f)*climb));}
+ // Dead zone ~11 degrees, then ~-30% at 30 degrees and ~-50% at 45 degrees uphill.
+ float climb=max(0.f,rise-.12f);
+ return altitude(h)*(1.f+.42f*sat((-rise-.08f)*1.8f))*max(.24f,1.f/(1+(npc?2.6f:1.7f)*climb));}
 void splatter(V p,V force,bool dead,int id){
  if(!blood)return;
  bool big=explosive(id)||id==2;
@@ -1557,7 +1574,7 @@ void slopeMotion(Guest& e,V towards,float base,float dt){
  e.v=e.rollDir*(min(5.6f,e.pace)+.5f*sinf(pi*e.roll/.78f));
  }else e.v=towards*e.pace;
  if(e.roll<=0)e.v=towards*ledgeSpeed(e.p,towards,e.sole,e.pace);
- e.phase=fmodf(e.phase+e.v.len()*dt/(e.crouched?1.95f:3.65f),1.f);
+ e.phase=fmodf(e.phase+e.v.len()*dt/(e.climb>.97f?.95f:e.crouched?1.95f:3.65f),1.f);
 }
 void pickups(float dt){
  if(queuedSweep&&cleanX>=36){queuedSweep=false;requestSweep();}
@@ -1603,6 +1620,7 @@ void step(float dt){
  V move=stage==BENCH?V{}:walk();float h=ground(hero);heroSpeed=move.len()*7.6f*altitude(h);
  if(stage==RIDGE||stage==FIGHT||stage==CLUB){
  float rise=(pathHeight(hero+move*.66f)-pathHeight(hero-move*.30f))*.67f;
+ heroGrade+=((move.len()>.01f?rise:0.f)-heroGrade)*min(1.f,dt*8);
  float down=sat(-rise*2.f);
  V face=dir(aim);
  float along=dot3(face,move);
@@ -1886,16 +1904,17 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  auto rig=shape(p+Z*(.23f+.74f*cosf(tilt)),up,v,sinf(seed)*.105f);
  rig.paint=mark;rigMesh(rig,id,cloth);return;}
  detailed++;int frame=staff?0:anim>=0?anim:guestFrame(id,seed);
- if(dj&&!showroom)frame=139;
+ bool heroClimb=dj&&!showroom&&!classic&&runMode()&&heroGrade>.55f;
+ if(dj&&!showroom)frame=heroClimb?CLIMBF+int(fmodf(clockT*1.1f,1.f)*36)%36:139;
  float h=heightScale(id),w=widthScale(id);
 
  V axis=Z+u*(frame>=200?0.f:tilt*.29f);if(dj&&!showroom)axis+=playerLean;
- auto& d=dancers[femaleLook(id)+((showroom||dj||staff||lab||(p-hero).len()<4.f)?0:2)];
+ auto& d=dancers[femaleLook(id)+(heroClimb?2:(showroom||dj||staff||lab||(p-hero).len()<4.f)?0:2)];
  if(dj&&!showroom&&!classic){w*=1+sizeLift;h*=1+sizeLift;}
  V bob{};
- if(dj&&!showroom){bob=animateDJ(d,u,v);p+=axis*(bob.z*h)-v*(bob.y*w);}
+ if(dj&&!showroom&&!heroClimb){bob=animateDJ(d,u,v);p+=axis*(bob.z*h)-v*(bob.y*w);}
  Inst item={p,u*(w*.0001f),v*(-w*.0001f),axis*(h*.0001f),rgb(cloth),p.z>.01f?100.f:0.f};item.fit.z=blood?mark:0.f;
- if(walking&&!showroom&&!lab&&stage!=BENCH&&stage!=MENU&&frame<200){
+ if(walking&&!showroom&&!lab&&stage!=BENCH&&stage!=MENU&&frame<200&&!heroClimb){
  float adjust[2]{};
  for(int leg=0;leg<2;leg++){
  V q=dj?movingSole[leg]:d.shoes[frame][leg];
@@ -1940,7 +1959,7 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  }
  if(showroom){auto t=[](V q){return V{q.x,.8944f*q.y-.4472f*q.z,.4472f*q.y+.8944f*q.z};};
  item.o=t(item.o);item.a=t(item.a);item.b=t(item.b);item.c=t(item.c);}
- if(dj)djFrame=frame;if(dj&&!showroom)djDraw.assign(1,item);else d.poses[frame].push_back(item);return;}
+ if(dj&&!heroClimb)djFrame=frame;if(dj&&!showroom&&!heroClimb)djDraw.assign(1,item);else d.poses[frame].push_back(item);return;}
  // Ground contacts now come from the scene depth and light map.
  int m=asleep||overview?3:2;
  bool dressed=couture&&!asleep;
@@ -2270,8 +2289,13 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  V look={cosf(lookPitch)*cosf(lookYaw),cosf(lookPitch)*sinf(lookYaw),sinf(lookPitch)};
  V flat=dir(lookYaw),right={-sinf(lookYaw),cosf(lookYaw),0};
  V eye=camMode==2?hero+Z*(foot+2.05f)+flat*.22f:hero+Z*(foot+1.9f)-look*3.9f+right*1.55f+Z*.3f;
+ if(camMode==3){
+ // Megabonk-like chase: orbit the hero at 9 m, pull in when the heap blocks the view.
+ V target=hero+Z*(foot+1.7f);float dist=9.f;
+ for(int i=1;i<=24;i++){float t=dist*i/24;V q=target-look*t;if(q.z<pathHeight(q)+.45f){dist=max(2.2f,t-.6f);break;}}
+ eye=target-look*dist;}
  eye.z=max(eye.z,pathHeight(eye)+.6f);
- buildView(eye,look,camMode==2?80.f:68.f,float(width)/height);
+ buildView(eye,look,camMode==2?80.f:camMode==3?72.f:68.f,float(width)/height);
  V h=localXY(hero);cam={h.x,h.y};cw=ch=30;
  }
  if(!lab)decor();
@@ -2485,7 +2509,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.23",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.24",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2497,7 +2521,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.23":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.24":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2553,7 +2577,7 @@ void hud(){
  rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,stage==MENU?labels[i]:i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.23    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.24    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2645,7 +2669,9 @@ void action(int k){
  if(k==VK_F8){autoEdge=!autoEdge;return;}
  if(k==VK_F7&&!panel()&&!lab&&!showroom&&(runMode()||stage==CLUB)){
  if(camMode==0){lookYaw=aim;lookPitch=-.12f;}
- camMode=(camMode+1)%3;overview=false;
+ // Order: top -> chase -> shoulder -> first person -> top.
+ camMode=camMode==0?3:camMode==3?1:camMode==1?2:0;overview=false;
+ if(camMode==3)lookPitch=-.38f;else if(camMode==1)lookPitch=-.12f;
  if(camMode){POINT c={width/2,height/2};ClientToScreen(win,&c);SetCursorPos(c.x,c.y);mouseX=mouseY=.5f;}
  return;}
  if(k==VK_F5&&runMode()){crowdStop=!crowdStop;return;}
@@ -2722,7 +2748,7 @@ LRESULT CALLBACK wnd(HWND w,UINT m,WPARAM k,LPARAM l){
  mouseX=px/float(width);mouseY=py/float(height);
  if(fpsView&&!turning&&!panel()&&!choosing&&!drawer&&GetForegroundWindow()==w){
  int cx=width/2,cy=height/2;
- if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f;lookPitch=clamp(lookPitch-(py-cy)*.0024f,-1.3f,1.f);
+ if(px!=cx||py!=cy){lookYaw+=(px-cx)*.0024f;lookPitch=clamp(lookPitch-(py-cy)*.0024f,camMode==3?-1.25f:-1.3f,camMode==3?.45f:1.f);
  POINT c={cx,cy};ClientToScreen(w,&c);SetCursorPos(c.x,c.y);}
  mouseX=mouseY=.5f;if(m==WM_LBUTTONDOWN)held=true;return 0;}
  if(turning){
@@ -2761,7 +2787,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.23   /   Impact",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.24   /   Chase",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -2825,11 +2851,25 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  for(int i=0;i<200;i++){step(1.f/120);if(find_if(booms.begin(),booms.end(),[](const Boom& b){return b.flash&&b.age<.03f;})!=booms.end())break;}
  render();hud();snap("fx_first.bmp");
  log<<"booms "<<booms.size()<<" gl "<<glGetError()<<endl;return 0;}
+ if(testing&&strstr(args,"--testchase")){
+ // Heap in the chase camera: who climbs, who slides, how corpses settle, physics cost.
+ beginMode(RIDGE);autoFire=true;selectKit(2);
+ int climbing=0,sliding=0,seen=0;
+ for(int i=0;i<120*40;i++){step(1.f/120);
+ if(i%60==0)for(auto& g:guests){seen++;climbing+=g.climb>.97f;sliding+=g.climb<-.74f;}}
+ action(VK_F7);if(camMode!=3)return 91;
+ for(int i=0;i<120*2;i++)step(1.f/120);render();hud();snap("chase_heap.bmp");
+ lookYaw+=pi;render();hud();snap("chase_back.bmp");
+ action(VK_F6);action(VK_F7);lookPitch=-.55f;render();hud();snap("chase_corpses.bmp");
+ {double span=0;int n=0;for(auto& c:terrain)for(auto& q:c.frozen)if(q.articulated){span+=q.rig.hi.z-q.rig.lo.z;n++;}log<<"corpses "<<n<<" mean height span "<<span/max(1,n)<<endl;}
+ log<<"peak "<<peak<<" climbing "<<climbing<<" sliding "<<sliding<<" of "<<seen<<" physics ms "<<physicsMS/max(1ll,physicsCount)<<" live max "<<maxLive<<" gl "<<glGetError()<<endl;return 0;}
  if(testing&&strstr(args,"--testviews")){
  // Camera modes: top, shoulder, first person; F6 hides the HUD; W walks along the view.
  beginMode(RIDGE);autoFire=true;
  for(int i=0;i<120*14;i++)step(1.f/120);
  render();hud();snap("view_top.bmp");
+ action(VK_F7);if(camMode!=3)return 80;
+ for(int i=0;i<3;i++)step(1.f/120);render();hud();snap("view_chase.bmp");
  action(VK_F7);if(camMode!=1)return 81;
  for(int i=0;i<3;i++)step(1.f/120);render();hud();snap("view_shoulder.bmp");
  action(VK_F7);if(camMode!=2)return 82;
@@ -2837,7 +2877,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  lookPitch=-.35f;render();hud();snap("view_first_down.bmp");lookPitch=-.1f;
  action(VK_F6);if(!hudOff)return 83;render();hud();snap("view_first_clean.bmp");
  lookYaw+=pi*.5f;render();hud();snap("view_first_turn.bmp");
- action(VK_F7);action(VK_F7);if(camMode!=1)return 84;render();hud();snap("view_shoulder_clean.bmp");
+ action(VK_F7);action(VK_F7);action(VK_F7);if(camMode!=1)return 84;render();hud();snap("view_shoulder_clean.bmp");
  action(VK_F6);action(VK_F7);action(VK_F7);if(camMode!=0||hudOff)return 85;
  action(VK_F7);action(VK_F7);
  V start=hero;crowdStop=true;guests.clear();lookYaw=.7f;keys['W']=true;for(int i=0;i<60;i++)step(1.f/120);keys['W']=false;
