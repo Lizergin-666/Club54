@@ -45,7 +45,7 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;double slotFlash=0;std::wstring slotNote;wstring slotLabel(int);int slotsOpen=0;// 1 save, 2 load
+float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;int aimMode=0;bool godMode=true;V smoothHit{};bool smoothInit=false;double slotFlash=0;std::wstring slotNote;wstring slotLabel(int);int slotsOpen=0;// 1 save, 2 load
 constexpr int SLOTS=5;
 float heapLOD=9,topZoom=1,chaseDist=9,shoulderDist=3.9f,fpFov=80;V camPan;bool camLocked=false;
 bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos,muzzle,cursorHit;float mouseSens=1;
@@ -948,10 +948,13 @@ struct Nova{V p;float age,radius;int color;};
 struct Boom{V p;float age,life,size,spin;int sheet;bool flash;};vector<Boom> booms;
 GLuint fxTex[2]={},glowTex=0;float projT=1;
 vector<DropFX> drops;vector<Stain> stains;vector<Nova> novas;
+// Soft puffs (blood mist, smoke) and screen-space shock waves.
+struct Puff{V p,v;float age,life,size,grow,alpha;int color;};vector<Puff> puffs;
+struct Wave{V p;float age,life,radius;};vector<Wave> shockwaves;
 size_t stainSlot=0;int blood=2;float flash=0;mt19937 visuals(1304);
 float noiseFX(){return visuals()/4294967296.f;}
 void selectKit(int i){if(gun==i)return;gun=i;flash=0;fireCD=min(fireCD,.14f);}
-void clearFX(){booms.clear();drops.clear();stains.clear();novas.clear();flash=0;}
+void clearFX(){booms.clear();drops.clear();stains.clear();novas.clear();puffs.clear();shockwaves.clear();flash=0;}
 
 struct Dust{V p,v;float ttl;int col;};
 struct Loot{V p;int type;float life=10;};
@@ -1516,11 +1519,13 @@ void splatter(V p,V force,bool dead,int id){
  V a=dir(atan2f(force.y,force.x)+(noiseFX()-.5f)*.57f);
  float size=(dead?(big?1.24f:.91f):.53f)*(.83f+.34f*noiseFX());
  if(paintFX.size()<160)paintFX.push_back({p,a,0,size});
- if(blood==2&&dead&&noiseFX()<(big?.27f:.07f))for(int i=0;i<2&&drops.size()<64;i++)
+ if(blood==2&&dead&&noiseFX()<(big?.27f:.07f))for(int i=0;i<2&&drops.size()<420;i++)
  drops.push_back({p,dir(noiseFX()*6.28f)*3.4f+Z*4.f,1.5f,.12f,noiseFX()*6,0x6b0a1b,true});
 }
 void advanceFX(float dt){
  flash=max(0.f,flash-dt);
+ for(int i=int(puffs.size())-1;i>=0;--i){auto& q=puffs[i];q.age+=dt;q.p+=q.v*dt;q.v=q.v*expf(-dt*3.5f);if(q.age>=q.life){q=puffs.back();puffs.pop_back();}}
+ for(int i=int(shockwaves.size())-1;i>=0;--i){auto& w=shockwaves[i];w.age+=dt;if(w.age>=w.life){w=shockwaves.back();shockwaves.pop_back();}}
  for(int i=int(booms.size())-1;i>=0;i--){auto& b=booms[i];b.age+=dt;b.p.z+=dt*(b.flash?0:.55f);if(b.age>=b.life){b=booms.back();booms.pop_back();}}
  for(int i=int(novas.size())-1;i>=0;i--){if((novas[i].age+=dt)>.44f){novas[i]=novas.back();novas.pop_back();}}
  for(int i=int(stains.size())-1;i>=0;i--){auto& m=stains[i];m.age+=dt;
@@ -1551,6 +1556,18 @@ void hitGuest(int j,int id,V push,int damage){
  auto& e=guests[j];V p=e.p;bool dead=(e.life-=damage)<=0;
  if(blood&&id==2)transferPaint(j,push.unit());
  splatter(p+Z*(standing(e)+1.08f),push,dead,id);
+ if(blood){// Exit-wound spray: a fan of fine droplets, a red mist and a thin wisp of smoke.
+ V c=p+Z*(standing(e)+1.1f),u=push.len()>.1f?push.unit():dir(e.angle+pi);u.z=0;u=u.unit();V side=cross(Z,u);
+ int n=dead?16:9;if(id==2)n+=8;
+ for(int i=0;i<n&&drops.size()<420;i++){float a=(noiseFX()-.5f)*1.1f,sp=2.5f+5.5f*noiseFX();
+ drops.push_back({c+u*.15f,(u*cosf(a)+side*sinf(a))*sp+Z*(.5f+2.2f*noiseFX()),.35f+.35f*noiseFX(),.022f+.026f*noiseFX(),0,noiseFX()<.5f?0x8c0d1e:0x6b0816,false});}
+ if(puffs.size()<160){
+ puffs.push_back({c+u*.2f,u*1.8f+Z*.25f,0,.6f,.25f,1.6f,.85f,0x9a1426});
+ puffs.push_back({c+u*.35f+side*.1f,u*2.8f+Z*.4f,0,.45f,.18f,1.2f,.7f,0xb81c30});
+ puffs.push_back({c,u*.6f+Z*.6f,0,.9f,.2f,1.3f,.28f,0xb0aaa6});}
+ // Gibs: shotgun and explosives tear pieces off.
+ if(dead&&(id==2||explosive(id))&&blood==2)for(int i=0;i<(explosive(id)?6:3)&&drops.size()<420;i++){float a=(noiseFX()-.5f)*2.2f;
+ drops.push_back({c+Z*(noiseFX()-.5f)*.5f,(u*cosf(a)+side*sinf(a))*(3.5f+4*noiseFX())+Z*(2.5f+3*noiseFX()),1.6f,.06f+.06f*noiseFX(),noiseFX()*6,noiseFX()<.6f?0x7a1420:0xb5675a,true});}}
  if(hitSound<=0){cue(13+(hitVariant++%3));hitSound=.076f;}
  if(dead&&voiceWait<=0){
  unsigned choice=(femaleLook(e.type)?1:0)+2*(voiceVariant++%2);
@@ -1575,8 +1592,12 @@ void hitGuest(int j,int id,V push,int damage){
 void nova(const Shot& b){
  float radius=b.id==3?5.3f:3.7f;
  if(novas.size()<16)novas.push_back({b.p,0,radius,b.color});
- if(booms.size()<40){booms.push_back({b.p+Z*.5f,0,b.id==3?1.15f:.9f,radius*(b.id==3?.78f:.66f),rnd(0,6.28f),int(rng()%2),false});
- booms.push_back({b.p+Z*.6f,0,.12f,radius*.55f,rnd(0,6.28f),1,true});}
+ if(booms.size()<40){booms.push_back({b.p+Z*.6f,0,.16f,radius*.62f,rnd(0,6.28f),1,true});
+ booms.push_back({b.p+Z*.4f,0,.24f,radius*.38f,rnd(0,6.28f),1,true});}
+ if(shockwaves.size()<8)shockwaves.push_back({b.p+Z*.3f,0,.55f,radius*1.9f});
+ if(stains.size()<600)stains.push_back({V{b.p.x,b.p.y,0.f},0,radius*.42f,rnd(0,6.28f),0x1c1414});
+ for(int i=0;i<10&&puffs.size()<160;i++){V u=dir(i*.63f+rnd(0,.4f));
+ puffs.push_back({b.p+u*.3f,u*(5.f+3*noiseFX())+Z*.3f,0,.7f,.3f,1.4f,.22f,0x8d8580});}
  burst(b.p,b.color,fx?50:14);cue(7);
  for(int j=int(guests.size())-1;j>=0;--j){
  V d=guests[j].p-b.p;d.z=0;float distance=d.len();
@@ -1613,10 +1634,7 @@ void drawFX(){
  else rod(f.p,f.p-f.v*.032f,f.size,f.color,1,3);}
  for(auto& a:novas){
  float t=a.age/.44f,r=a.radius*(1-(1-t)*(1-t));
- spot(a.p,.7f+r*1.22f,a.color,1.85f*(1-t));spot(a.p,.36f+r*.67f,0xfff1bb,1.8f*(1-t)*(1-t));
- ring(a.p,r+.16f,a.color,1.62f*(1-t));
- for(int j=0;j<15;j++){V u=dir(j*2.4f);u.z=.22f+sinf(float(j)*4)*.4f;
- glowLine(a.p+u*r*.69f,a.p+u*r*(1+.13f*cosf(float(j))),.12f*(1-t),j%2?a.color:ivory,1.6f*(1-t));}}
+ float k=sat(1-t*2.2f);spot(a.p,.6f+r*.9f,0xffc27a,1.6f*k*k);spot(a.p,.3f+r*.4f,0xfff1d0,1.8f*k*k*k);}
 }
 void slopeMotion(Guest& e,V towards,float base,float dt){
  if(e.trip>0){
@@ -1721,7 +1739,17 @@ void step(float dt){profT=Clock::now();
  V hand=stage==BENCH?hero+Z*(1.2f+foot):hero+Z*(1.42f+foot)+dir(aim)*.55f,target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,1);
  float best=1e6;
  hoverOn=false;
- if(stage==RIDGE&&!fpsView){
+ if(stage==RIDGE&&!fpsView&&aimMode==0){
+ // Steady aim: direction comes only from the cursor on the plane at gun height, so the beam never jumps sideways.
+ // Guests standing on that line get the barrel tilted to them (pitch only).
+ V pp=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,hand.z);V u=pp-hand;u.z=0;float far_=max(.5f,u.len());u=u.unit();
+ target=hand+u*far_;cursorHit=pp;float nearest=1e9;
+ for(auto& e:guests){V c=e.p+Z*(standing(e)+1);V q=c-hand;float along=q.x*u.x+q.y*u.y;if(along<.4f||along>30)continue;
+ float off=fabsf(q.x*u.y-q.y*u.x);if(off>.55f||along>=nearest)continue;
+ bool blocked=false;for(float t=.08f;t<.95f&&!blocked;t+=.06f){V w=hand+q*t;blocked=w.z<pathHeight(w)-.1f;}
+ if(!blocked){nearest=along;target=hand+u*along+Z*(c.z-hand.z);}}
+ }
+ if(stage==RIDGE&&!fpsView&&aimMode!=0){
  // The guest under the cursor is a target only with a clear line over the heap.
  float score=1.65f;
  for(auto& e:guests){V u=e.p+Z*(standing(e)+1);
@@ -1731,7 +1759,10 @@ void step(float dt){profT=Clock::now();
  {// Walk down the cursor's view line until it meets the floor or the heap.
  float sx=(mouseX*2-1)*cw,sy=(mouseY*2-1)*ch;cursorHit=planePoint(sx,sy,0);
  for(float z=14;z>0;z-=.06f){V q=planePoint(sx,sy,z);if(pathHeight(q)>=z){cursorHit=q;cursorHit.z=z;break;}}}
- target=hoverOn?hoverPos:cursorHit;
+ if(aimMode==1){// Surface point, softened so the beam glides instead of hopping between bodies.
+ if(!smoothInit||(smoothHit-cursorHit).len()>6){smoothHit=cursorHit;smoothInit=true;}
+ smoothHit=smoothHit+(cursorHit-smoothHit)*(1-expf(-dt*9));cursorHit=smoothHit;}
+ target=hoverOn&&aimMode==2?hoverPos:cursorHit;
  }
  aimLock=false;
  if(fpsView){
@@ -1755,7 +1786,7 @@ void step(float dt){profT=Clock::now();
  laserOn=!fpsView&&(stage==RIDGE||stage==FIGHT);
  if(laserOn){
  // Thin red beam: ends on the target, or where the heap would stop the shot.
- V u=delta.unit();float reach=delta.len(),t=.2f;
+ V u=delta.unit();float reach=aimMode==0&&!hoverOn?30.f:delta.len(),t=.2f;
  for(;t<reach-.15f;t+=.1f){V q=hand+u*t;if(q.z<pathHeight(q)-.05f)break;}
  laserA=hand;laserB=hand+u*min(t,reach);}
  if((held||(autoFire&&(fpsView?aimLock:best<(stage==RIDGE?8.4f:26.f))))&&fireCD<=0&&stage!=BENCH){
@@ -1773,8 +1804,8 @@ void step(float dt){profT=Clock::now();
  float base=stage==RIDGE?4.55f*(akMode()?1.5f:1.f):e.v.len();slopeMotion(e,d.unit(),base,dt);}
  if(e.mount>0)e.v=e.v*.45f;
  e.p+=e.v*dt;if(e.v.len()>.05f)e.angle=atan2f(e.v.y,e.v.x);
- if(stage==RIDGE&&dist<.75&&inv<=0&&abs(standing(e)-foot)<1.2f){contacts++;inv=.57;if(advanceRun()){hp-=8;if(hp<=0){stage=END;return;}}}
- if(stage==FIGHT&&dist<.75&&inv<=0){inv=.57;hp-=10;if(hp<=0){stage=END;return;}}
+ if(stage==RIDGE&&dist<.75&&inv<=0&&abs(standing(e)-foot)<1.2f){contacts++;inv=.57;if(advanceRun()&&!godMode){hp-=8;if(hp<=0){stage=END;return;}}}
+ if(stage==FIGHT&&dist<.75&&inv<=0){inv=.57;if(!godMode){hp-=10;if(hp<=0){stage=END;return;}}}
  }else{e.angle=e.seed+.55f*sinf(clockT*2+e.seed);e.v=dir(e.angle)*1.8f;
  if(stage==BENCH)e.p+=dir(clockT+e.seed)*(dt*1.7f);}
  V& p=e.p;p.x=clamp(p.x,-35.f,35.f);p.y=clamp(p.y,-25.f,26.f);
@@ -1831,7 +1862,7 @@ void step(float dt){profT=Clock::now();
  if(entered){
  // Into the heap: a splash of blood; only the AK goes on through.
  splatter(b.p+Z*.05f,V{-b.v.x,-b.v.y,0}.unit()*1.5f,false,b.id);
- if(blood==2&&drops.size()<64)for(int q=0;q<3;q++)drops.push_back({b.p+Z*.05f,dir(noiseFX()*6.28f)*2.2f+Z*(2.5f+2*noiseFX()),1.1f,.08f,noiseFX()*6,0x7a0c1e,true});
+ if(blood==2&&drops.size()<420)for(int q=0;q<3;q++)drops.push_back({b.p+Z*.05f,dir(noiseFX()*6.28f)*2.2f+Z*(2.5f+2*noiseFX()),1.1f,.08f,noiseFX()*6,0x7a0c1e,true});
  if(b.id!=1)b.ttl=0;}}
  if(stage!=RIDGE&&b.id!=1&&b.ttl>0&&b.p.z<ground(b.p)){auto& c=terrain[cell(b.p)];if(c.layers){invalidate(cell(b.p));burst(b.p,gold);c.frozen.pop_back();
  if(--c.layers==0)c=Cell{};else{buried--;c.h=0;for(auto& r:c.frozen)c.h=max(c.h,r.articulated?r.rig.hi.z:r.p.z+.235f);
@@ -2392,6 +2423,9 @@ void drawSprites(){
  glBindTexture(GL_TEXTURE_2D,fxTex[b.sheet]);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glBegin(GL_QUADS);
  int fr=min(24,int(b.age/b.life*25));float t=b.age/b.life;
  sprite(b.p,b.size*(.8f+.45f*t),b.spin,(fr%5)*.2f,1-(fr/5+1)*.2f,.2f,.2f,1,1,1,min(1.f,(1-t)*3.f));glEnd();}
+ if(glowTex&&!puffs.empty()){glBindTexture(GL_TEXTURE_2D,glowTex);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glBegin(GL_QUADS);
+ for(auto& q:puffs){float t=q.age/q.life;auto c=rgb(q.color);float a=q.alpha*(1-t)*(1-t)*sat(q.age*30);
+ sprite(q.p,q.size+(q.grow-q.size)*(1-(1-t)*(1-t)),q.age*.8f,0,0,1,1,c.x,c.y,c.z,a);}glEnd();}
  // Additive: muzzle flashes, bright cores of fresh explosions, tracers, sparks.
  glBlendFunc(GL_SRC_ALPHA,GL_ONE);
  for(auto& b:booms)if(fxTex[1]&&(b.flash||b.age<.25f)){
@@ -2410,17 +2444,28 @@ void drawSprites(){
  glDisable(GL_TEXTURE_2D);glBindTexture(GL_TEXTURE_2D,0);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);glDepthMask(1);glColor4f(1,1,1,1);}
 GLuint gradeProg=0,gradeTex=0;int gradeW=0,gradeH=0;
 void colorGrade(){
- if(fabsf(bright-1)<.005f&&fabsf(gammaV-1)<.005f&&fabsf(satV-1)<.005f)return;
+ if(fabsf(bright-1)<.005f&&fabsf(gammaV-1)<.005f&&fabsf(satV-1)<.005f&&shockwaves.empty())return;
  if(!gradeProg)gradeProg=program(R"(#version 330
  out vec2 uv;void main(){vec2 v=vec2(gl_VertexID==1?3:-1,gl_VertexID==2?3:-1);uv=v*.5+.5;gl_Position=vec4(v,0,1);})",R"(#version 330
- in vec2 uv;out vec4 frag;uniform sampler2D scene;uniform vec4 g;
- void main(){vec3 c=texture(scene,uv).rgb*g.x;float l=dot(c,vec3(.25,.6,.15));c=max(vec3(0),mix(vec3(l),c,g.z));frag=vec4(pow(c,vec3(1./g.y)),1);})");
+ in vec2 uv;out vec4 frag;uniform sampler2D scene;uniform vec4 g;uniform vec4 wv[4];uniform vec4 px;
+ void main(){vec2 q=uv;
+ // Shock rings: a thin band refracts the image outward, with a faint bright rim.
+ float rim=0.;
+ for(int i=0;i<4;i++){if(wv[i].w<=0.)continue;vec2 d=gl_FragCoord.xy-wv[i].xy;float l=length(d),w=max(10.,wv[i].z*.16);
+ float b=(l-wv[i].z)/w,band=exp(-b*b*2.5)*sign(-b);q-=normalize(d+1e-4)*band*wv[i].w*w*px.xy*1.4;rim+=exp(-b*b*4.)*wv[i].w*.08;}
+ vec3 c=texture(scene,q).rgb*g.x+rim;float l=dot(c,vec3(.25,.6,.15));c=max(vec3(0),mix(vec3(l),c,g.z));frag=vec4(pow(c,vec3(1./g.y)),1);})");
  if(!gradeTex||gradeW!=width||gradeH!=height){if(!gradeTex)glGenTextures(1,&gradeTex);glBindTexture(GL_TEXTURE_2D,gradeTex);
  glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,width,height,0,GL_RGBA,GL_UNSIGNED_BYTE,nullptr);
- glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);gradeW=width;gradeH=height;}
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+ glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);gradeW=width;gradeH=height;}
  ActiveTexture(GL_TEXTURE0);glBindTexture(GL_TEXTURE_2D,gradeTex);glCopyTexSubImage2D(GL_TEXTURE_2D,0,0,0,0,0,width,height);
  glViewport(0,0,width,height);glDisable(GL_BLEND);glDisable(GL_DEPTH_TEST);glDepthMask(0);
  BindVertexArray(vao);UseProgram(gradeProg);Uniform1i(GetUniformLocation(gradeProg,"scene"),0);Uniform4f(GetUniformLocation(gradeProg,"g"),bright,gammaV,satV,0);
+ for(int i=0;i<4;i++){float a[4]={0,0,0,0};
+ if(i<int(shockwaves.size())){auto& w=shockwaves[i];float t=w.age/w.life;V c=screenPoint(w.p),e=screenPoint(w.p+V{w.radius*(1-(1-t)*(1-t)*(1-t)),0,0});
+ if(c.x<1e3f){float sx=width/(2*cw),sy=height/(2*ch);a[0]=(c.x+cw)*sx;a[1]=height-(c.y+ch)*sy;a[2]=max(4.f,(e-c).len()*sx);a[3]=(1-t)*(1-t);}}
+ Uniform4f(GetUniformLocation(gradeProg,("wv["+to_string(i)+"]").c_str()),a[0],a[1],a[2],a[3]);}
+ Uniform4f(GetUniformLocation(gradeProg,"px"),1.f/width,1.f/height,0,0);
  glDrawArrays(GL_TRIANGLES,0,3);
  BindVertexArray(0);UseProgram(0);glBindTexture(GL_TEXTURE_2D,0);glDepthMask(1);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA);}
 void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=ice;djFrame=-1;playView=!lab&&!showroom&&stage!=MENU;boneRows.clear();detailed=0;
@@ -2549,7 +2594,10 @@ void fontInit(){
 void color(int c,float a=1){auto p=rgb(c);glColor4f(p.x,p.y,p.z,a);}
 void rect(float x,float y,float w,float h,int c,float a=1);
 void redDot(float x,float y){
- auto p=rgb(0xff2436);glBegin(GL_TRIANGLE_FAN);glColor4f(p.x,p.y,p.z,.42f);glVertex2f(x,y);glColor4f(p.x,p.y,p.z,0);
+ auto p=rgb(0xff2436);
+ // Thin ring with four short ticks around the dot.
+ glLineWidth(1.6f);glColor4f(p.x,p.y,p.z,.85f);glBegin(GL_LINE_LOOP);for(int i=0;i<32;i++)glVertex2f(x+12*cosf(i*pi/16),y+12*sinf(i*pi/16));glEnd();
+ glBegin(GL_LINES);for(int i=0;i<4;i++){float c=cosf(i*pi/2),q=sinf(i*pi/2);glVertex2f(x+c*15,y+q*15);glVertex2f(x+c*20,y+q*20);}glEnd();glLineWidth(1);glBegin(GL_TRIANGLE_FAN);glColor4f(p.x,p.y,p.z,.42f);glVertex2f(x,y);glColor4f(p.x,p.y,p.z,0);
  for(int i=0;i<=24;i++)glVertex2f(x+11*cosf(i*pi/12),y+11*sinf(i*pi/12));glEnd();
  glBegin(GL_TRIANGLE_FAN);glColor4f(1,.35f,.4f,1);glVertex2f(x,y);glColor4f(p.x,p.y,p.z,.95f);
  for(int i=0;i<=16;i++)glVertex2f(x+3.2f*cosf(i*pi/8),y+3.2f*sinf(i*pi/8));glEnd();}
@@ -2561,17 +2609,20 @@ wstring n(int q){return to_wstring(q);}
 wstring dec(double f){wchar_t b[64];swprintf(b,64,L"%.1f",f);return b;}
 wstring gpuName(){auto g=gpu.substr(0,gpu.find('/'));if(g.find("NVIDIA ")==0)g.erase(0,7);return wstring(g.begin(),g.end());}
 double nowS(){return GetTickCount64()/1000.0;}
-int rows(){return slotsOpen?SLOTS+1:settingsOpen?5:stage==MENU?7:pauseGame?5:2;}
+int rows(){return slotsOpen?SLOTS+1:settingsOpen?7:stage==MENU?7:pauseGame?5:2;}
 wstring settingsPath(){wchar_t p[MAX_PATH];GetModuleFileNameW(nullptr,p,MAX_PATH);wstring d(p);return d.substr(0,d.find_last_of(L"\\")+1)+L"settings.cfg";}
 void loadSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"r");if(!f)return;float v;if(fscanf(f,"mouse %f",&v)==1)mouseSens=clamp(v,.25f,3.f);
  int lk;float hd,el,zm,px,py,b1,g1,s1;if(fscanf(f," cam %d %f %f %f %f %f",&lk,&hd,&el,&zm,&px,&py)==6){camLocked=lk;heading=hd;elevation=clamp(el,25.f,88.f);topZoom=clamp(zm,.5f,2.3f);camPan={clamp(px,-10.f,10.f),clamp(py,-10.f,10.f)};}
  if(fscanf(f," video %f %f %f",&b1,&g1,&s1)==3){bright=clamp(b1,.6f,2.f);gammaV=clamp(g1,.6f,2.2f);satV=clamp(s1,0.f,2.f);}
+ int am,gm;if(fscanf(f," aim %d %d",&am,&gm)==2){aimMode=clamp(am,0,2);godMode=gm;}
  fclose(f);}
-void saveSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"w");if(!f)return;fprintf(f,"mouse %.2f\n",mouseSens);fprintf(f,"cam %d %.2f %.2f %.3f %.2f %.2f\n",camLocked?1:0,heading,elevation,topZoom,camPan.x,camPan.y);fprintf(f,"video %.2f %.2f %.2f\n",bright,gammaV,satV);fclose(f);}
+void saveSettings(){if(testing)return;FILE* f=_wfopen(settingsPath().c_str(),L"w");if(!f)return;fprintf(f,"mouse %.2f\n",mouseSens);fprintf(f,"cam %d %.2f %.2f %.3f %.2f %.2f\n",camLocked?1:0,heading,elevation,topZoom,camPan.x,camPan.y);fprintf(f,"video %.2f %.2f %.2f\n",bright,gammaV,satV);fprintf(f,"aim %d %d\n",aimMode,godMode?1:0);fclose(f);}
 void nudgeVideo(int row,int d){
  if(row==0)bright=clamp(roundf((bright+.05f*d)*20)/20,.6f,2.f);
  if(row==1)gammaV=clamp(roundf((gammaV+.05f*d)*20)/20,.6f,2.2f);
  if(row==2)satV=clamp(roundf((satV+.05f*d)*20)/20,0.f,2.f);
+ if(row==4)aimMode=(aimMode+3+d)%3;
+ if(row==5)godMode=!godMode;
  if(row==3)mouseSens=clamp(roundf((mouseSens+.25f*d)*4)/4,.25f,3.f);
  saveSettings();}
 void nudgeSens(int d){mouseSens=clamp(roundf((mouseSens+.25f*d)*4)/4,.25f,3.f);saveSettings();}
@@ -2734,7 +2785,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.31",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.32",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2746,7 +2797,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.31":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.32":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2799,12 +2850,12 @@ void hud(){
  txt(50,279,L"Время   "+n(age)+L" с       Выбыло   "+n(kills)+L"       На ногах   "+n(guests.size()));}
  const wchar_t* labels[]={L"01     СТЕНА   /   НОВЫЙ РЕЖИМ",L"02     НАЧАТЬ СЕТ",L"03     ОСМОТР КЛУБА",L"04     ТЕСТ ГРАФИКИ   /   30 с",L"",L"06     ЗАГРУЗИТЬ ИГРУ",L"07     ВЫХОД"};
  for(int i=0;i<rows();i++){float y=menuTop()+i*60;bool active=focus==i;
- rect(50,y,slotsOpen?620:445,49,active?cyan:0x242034);txt(70,y+32,slotsOpen?(i==SLOTS?wstring(L"НАЗАД"):slotLabel(i)):settingsOpen?(i==0?L"ЯРКОСТЬ     <   "+n(int(roundf(bright*100)))+L"%   >":i==1?L"ГАММА       <   "+n(int(roundf(gammaV*100)))+L"%   >":i==2?L"ЦВЕТ        <   "+n(int(roundf(satV*100)))+L"%   >":i==3?L"МЫШЬ        <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(L"НАЗАД")):stage!=MENU&&pauseGame?(i==0?wstring(L"ПРОДОЛЖИТЬ"):i==1?wstring(L"СОХРАНИТЬ"):i==2?wstring(L"ЗАГРУЗИТЬ"):i==3?wstring(L"НАСТРОЙКИ"):wstring(L"В МЕНЮ")):stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
+ rect(50,y,slotsOpen?620:445,49,active?cyan:0x242034);txt(70,y+32,slotsOpen?(i==SLOTS?wstring(L"НАЗАД"):slotLabel(i)):settingsOpen?(i==0?L"ЯРКОСТЬ     <   "+n(int(roundf(bright*100)))+L"%   >":i==1?L"ГАММА       <   "+n(int(roundf(gammaV*100)))+L"%   >":i==2?L"ЦВЕТ        <   "+n(int(roundf(satV*100)))+L"%   >":i==3?L"МЫШЬ        <   "+n(int(roundf(mouseSens*100)))+L"%   >":i==4?L"ПРИЦЕЛ      <   "+wstring(aimMode==0?L"ровный":aimMode==1?L"по поверхности, плавно":L"по поверхности, точно")+L"   >":i==5?L"БЕССМЕРТИЕ  <   "+wstring(godMode?L"вкл":L"выкл")+L"   >":wstring(L"НАЗАД")):stage!=MENU&&pauseGame?(i==0?wstring(L"ПРОДОЛЖИТЬ"):i==1?wstring(L"СОХРАНИТЬ"):i==2?wstring(L"ЗАГРУЗИТЬ"):i==3?wstring(L"НАСТРОЙКИ"):wstring(L"В МЕНЮ")):stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  if(slotFlash>nowS())txt(50,menuTop()-18,slotNote,cyan,3);
  else if(slotsOpen)txt(50,menuTop()-18,slotsOpen==1?L"СОХРАНИТЬ   /   выбери слот":L"ЗАГРУЗИТЬ   /   выбери слот",gold,3);
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.31    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.32    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  if(slotFlash>nowS())txt(640,200,slotNote,cyan,3);
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
@@ -2822,7 +2873,7 @@ void hud(){
  for(int i=0;i<6;i++){float xx=30+i*51;
  rect(xx,127,45,24,i==gun?kits[i].color:0x27263a);txt(xx+17,145,n(i+1),i==gun?ink:ivory,3);
  if(i==gun)rect(xx,152,45*sat(1-fireCD/kits[i].delay),2,kits[i].color);}
- txt(33,174,stage==CLUB?kits[gun].name:L"1-6   /   Колесо",kits[gun].color,3);
+ txt(33,174,stage==CLUB?kits[gun].name:L"1-6   /   Оружие",kits[gun].color,3);
  txt(161,174,blood==2?L"B   Кровь + частицы":blood?L"B   Только кровь":L"B   Кровь выкл.",ivory,3);}
  rect(w-347,18,328,98,ink,.84);txt(w-332,45,n(fps)+L" FPS    "+n(width)+L" x "+n(height)+(fx?L"   FX+":L"   FX-"),cyan);
  txt(w-332,72,gpuName(),ivory,3);txt(w-332,98,L"Гости  "+n(guests.size())+L"    Скрыто  "+n(buried),gold,3);
@@ -2918,7 +2969,7 @@ void chooseMenu(){
  if(slotsOpen==1){bool ok=saveSlot(focus);slotNote=ok?L"Сохранено в слот "+to_wstring(focus+1):L"Не удалось сохранить";slotFlash=nowS()+2.5;}
  else{SlotHead h;if(!slotHead(focus,h)){slotNote=L"Слот пуст";slotFlash=nowS()+2;return;}int k=focus;if(!loadSlot(k)){slotNote=L"Файл повреждён";slotFlash=nowS()+2.5;}else{slotNote=L"Загружено из слота "+to_wstring(k+1);slotFlash=nowS()+2.5;}}
  return;}
- if(settingsOpen){if(focus==4){settingsOpen=false;focus=3;}else nudgeVideo(focus,1);return;}
+ if(settingsOpen){if(focus==6){settingsOpen=false;focus=3;}else nudgeVideo(focus,1);return;}
  if(pauseGame&&stage!=MENU&&focus==1){if(canSave()){slotsOpen=1;focus=0;}else{slotNote=L"Здесь сохранять нельзя";slotFlash=nowS()+2;}return;}
  if(pauseGame&&stage!=MENU&&focus==2){slotsOpen=2;focus=0;return;}
  if(pauseGame&&stage!=MENU&&focus==3){settingsOpen=true;focus=0;return;}
@@ -2983,7 +3034,7 @@ void action(int k){
  if(k=='M'){sound=!sound;music();}
  if(stage==MENU&&k=='P')physical=!physical;
  if(panel()&&stage==MENU&&focus==4&&(k==VK_LEFT||k==VK_RIGHT)&&!settingsOpen){nudgeSens(k==VK_RIGHT?1:-1);return;}
- if(panel()&&settingsOpen&&focus<4&&(k==VK_LEFT||k==VK_RIGHT)){nudgeVideo(focus,k==VK_RIGHT?1:-1);return;}
+ if(panel()&&settingsOpen&&focus<6&&(k==VK_LEFT||k==VK_RIGHT)){nudgeVideo(focus,k==VK_RIGHT?1:-1);return;}
  if(panel()&&settingsOpen&&k==VK_ESCAPE){settingsOpen=false;focus=3;return;}
  if(panel()&&slotsOpen&&k==VK_ESCAPE){focus=slotsOpen==1?1:stage==MENU?5:2;slotsOpen=0;return;}
  if(panel()){if(k==VK_UP||k==VK_DOWN)focus=(focus+rows()+(k==VK_UP?-1:1))%rows();
@@ -3068,7 +3119,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.31   /   Mass",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.32   /   Spray",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3123,7 +3174,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  for(int i=0;i<120*8;i++)step(1.f/120);
  render();hud();snap("fx_tracers.bmp");
  selectKit(3);fireCD=0;int t=0;
- while(booms.end()==find_if(booms.begin(),booms.end(),[](const Boom& b){return !b.flash;})&&t++<1200)step(1.f/120);
+ while(shockwaves.empty()&&t++<1200)step(1.f/120);
  if(t>=1200)return 72;
  const char* names[]={"fx_boom0.bmp","fx_boom1.bmp","fx_boom2.bmp"};float waits[]={.04f,.25f,.45f};
  for(int k=0;k<3;k++){for(int i=0;i<int(waits[k]*120);i++)step(1.f/120);render();hud();snap(names[k]);}
@@ -3186,7 +3237,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  if(testing&&strstr(args,"--testsettings")){
  beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=3;chooseMenu();if(!settingsOpen)return 140;
  focus=0;action(VK_RIGHT);if(bright<1.19f)return 141;render();hud();snap("settings.bmp");
- focus=4;chooseMenu();if(settingsOpen)return 142;return 0;}
+ focus=6;chooseMenu();if(settingsOpen)return 142;return 0;}
  if(testing&&strstr(args,"--testlaser")){
  // The cursor point lands on the floor or the heap exactly under the cursor; the beam starts at the muzzle.
  beginMode(RIDGE);autoFire=false;crowdStop=true;guests.clear();
@@ -3233,6 +3284,16 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  log<<"save bodies "<<b0<<"/"<<b1<<" guests "<<g0<<"/"<<guests.size()<<" kills "<<k0<<"/"<<kills<<" wave "<<w0<<"/"<<wave<<" hero "<<(hero-h0).len()<<endl;
  if(stage!=RIDGE||b1!=b0||guests.size()!=g0||kills!=k0||wave!=w0||(hero-h0).len()>.01f)return 163;
  for(int i=0;i<120*5;i++)step(1.f/120);render();hud();snap("loaded.bmp");return 0;}
+ if(testing&&strstr(args,"--testspray")){
+ for(int id:{0,2,5}){
+ beginMode(FIGHT);guests.clear();spawnCD=100;autoFire=false;crowdStop=true;action('1'+id);hero={0,-6,0};
+ for(int j=0;j<7;j++){Guest g{};g.p=V{5.f+j*.5f,-6.f+(j%3-1)*.6f};g.type=1+j%9;g.life=1;g.seed=j;guests.push_back(g);}
+ aim=0;fireKit(hero+Z*1.4f,{6,0,-.3f});
+ {int seen=-1;for(int t=0;t<240;t++){step(1/120.f);if(seen<0&&(!puffs.empty()||!shockwaves.empty()))seen=t;if(seen>=0&&t>=seen+(id==5?14:8))break;}}
+ log<<"spray "<<id<<" puffs "<<puffs.size()<<" drops "<<drops.size()<<" waves "<<shockwaves.size()<<endl;
+ mouseX=.62f;mouseY=.45f;render();hud();snap(("spray"+to_string(id)+".bmp").c_str());
+ if(puffs.empty())return 170;if(id==5&&shockwaves.empty())return 171;}
+ return 0;}
  if(testing&&strstr(args,"--testak")){
  beginMode(RIDGE);autoFire=false;selectKit(1);
  for(int i=0;i<120*20;i++){step(1.f/120);inv=1;hp=100;}
@@ -3492,7 +3553,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  beginMode(RIDGE);blood=0;splatter({0,0,1},X,true,2);if(!drops.empty())return 32;
  blood=2;for(int i=0;i<200;i++)splatter({0,0,1},X,true,2);
  int pieces=0;for(auto& f:drops)pieces+=f.chunk;log<<"fragments "<<pieces<<endl;if(!pieces)return 33;
- log<<"fragments "<<drops.size()<<" sprays "<<paintFX.size()<<" decals "<<stains.size()<<endl;return drops.size()>64||paintFX.size()>160||stains.size()>240?33:0;}
+ log<<"fragments "<<drops.size()<<" sprays "<<paintFX.size()<<" decals "<<stains.size()<<endl;return drops.size()>420||paintFX.size()>160||stains.size()>240?33:0;}
  if(testing&&strstr(args,"--teststill")){
  beginMode(RIDGE);guests.clear();spawnCD=100;autoFire=false;
  Body b;b.g.p={.12f,.03f};b.g.angle=.37f;b.g.type=3;b.g.seed=.45;land(b);
@@ -3642,7 +3703,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  log<<"height map and sweep="<<(high&&ground(hero)==0)<<endl;
  beginMode(BENCH);for(int i=0;i<3650&&stage==BENCH;i++)step(1/120.f);
  log<<"benchmark reaches results="<<(stage==RESULT)<<endl;return 0;}
- ShowWindow(win,SW_SHOW);UpdateWindow(win);auto last=Clock::now(),refresh=last;int frames=0;float acc=0,oldsz=sz;
+ ShowWindow(win,SW_SHOW);UpdateWindow(win);if(!testing)fullscreen();auto last=Clock::now(),refresh=last;int frames=0;float acc=0,oldsz=sz;
  while(!quit){
  MSG msg;while(PeekMessageW(&msg,0,0,0,PM_REMOVE)){TranslateMessage(&msg);DispatchMessageW(&msg);}
  if(quit)break;if(IsIconic(win)){Sleep(70);last=Clock::now();continue;}
