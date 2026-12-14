@@ -1,0 +1,11 @@
+NVIDIA GeForce RTX 3050 Ti Laptop GPU/PCIe/SSE2 1920x1080
+gear 0 killed 36 kills 36 fx 16 debris 9
+gear 1 killed 36 kills 36 fx 24 debris 0
+gear 2 killed 36 kills 36 fx 48 debris 0
+napalm killed 30 fires 50 burning 0
+glass walls 1 crossed 0 guests 24
+glass+frag killed 24
+bridge spans 8 deck mid 1.55
+bridge after fire 5 of 8 deck mid 0
+roller killed 24
+gear load fx 900 fires 144 debris 132 2.62141 ms per frame+2 steps

@@ -35,3 +35,19 @@
 ## 0.34
 - burst (взрыв): два слоя — BluezoneCorp, Detonation - Explosion — Bluezone_BC0277_explosion_urban_004_02 (GDC 2023) + Shapeforms Audio, Sci-Fi Weapons Cyberpunk Arsenal — EXPLDsgn_Explosion Rumble Distorted_07 (GDC 2023, низ до 900 Гц). Сборка — tools/mix_sounds.py.
 - ion (плазма): Async Audio, Sci-Fi Blaster — Blast Laser 4 (GDC 2020), 0,06–0,75 с.
+
+## 0.37
+Все — Sonniss GDC Game Audio Bundle (royalty-free, коммерческое использование). Сборка — tools/mix_sounds37.py.
+- gren (граната вблизи): Mortar Explosion 08 + Stefano Cremona DeepExplosion02 (GDC 2020, низ до 500 Гц).
+- grendull (граната вдали): те же слои через фильтр ниже 650/300 Гц.
+- bomb (фугас): Stefano Cremona BigExplosion02 + DeepExplosion02 (низ до 160 Гц), GDC 2020.
+- pop (бомбочки кассеты): BluezoneCorp explosion_mortar_002_01 (GDC 2023), фильтр ниже 2,2 кГц.
+- ignite, flame (напалм): Gregor Quendel, Designed Fire — Large, ignition 03; Burst, evolving 34.
+- shield (стекло): SoundMorph, Future Weapons 3 — Shield_03.
+- shatter (стекло бьётся): Soundopolis Glass_Break_Pane_702T_Fienup_005 + BluezoneCorp BC0275 rubble_glass_010.
+- clank (модуль моста): SoundBits Metal_Plate_Hit_02_06.
+- girder (пуля в ферму): Kopeikin, steel bulkhead hit low 01.
+- collapse (пролёт падает): Kopeikin, dry rusty metal impact with collapse 08.
+- swish (бросок): Mechanical Wave, Fast Action Swish_HW 05.
+- roll (каток): Sound Ex Machina, Metallic ball rolling on concrete 02.
+- thud (каток бьёт): Soundrangers, boulder_impact_on_stones_14.
