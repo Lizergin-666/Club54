@@ -170,3 +170,5 @@ NumPy и два архива Standard с оригинальными именам
 
 Quaternius, Universal Animation Library 2 (CC0) — карабканье и съезд, moves.dat
 https://quaternius.itch.io/universal-animation-library-2
+Adobe Mixamo — анимация карабканья (бесплатно для игр, без отчислений; сырые файлы не распространяются), запечена в moves.dat
+https://www.mixamo.com

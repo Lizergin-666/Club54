@@ -2872,6 +2872,9 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  lookYaw+=pi;render();hud();snap("chase_back.bmp");
  action(VK_F6);action(VK_F7);lookPitch=-.55f;render();hud();snap("chase_corpses.bmp");
  {double span=0;int n=0;for(auto& c:terrain)for(auto& q:c.frozen)if(q.articulated){span+=q.rig.hi.z-q.rig.lo.z;n++;}log<<"corpses "<<n<<" mean height span "<<span/max(1,n)<<endl;}
+ {int k=-1;float bd=1e9;for(int i=0;i<int(guests.size());i++){float dd=(guests[i].p-hero).len();if(dd>2&&dd<bd){bd=dd;k=i;}}
+ if(k>=0){crowdStop=true;auto& g=guests[k];for(auto& e:guests)e.climb=1;V d=dir(g.angle);hero=g.p-d*3.2f+cross(Z,d)*1.2f;foot=pathHeight(hero);
+ camMode=1;lookYaw=atan2f(g.p.y-hero.y,g.p.x-hero.x);lookPitch=-.25f;for(int f=0;f<4;f++){for(auto& e:guests)e.phase=f*.25f;render();snap(("climb_close"+to_string(f)+".bmp").c_str());}camMode=3;}}
  log<<"peak "<<peak<<" climbing "<<climbing<<" sliding "<<sliding<<" of "<<seen<<" physics ms "<<physicsMS/max(1ll,physicsCount)<<" live max "<<maxLive<<" gl "<<glGetError()<<endl;return 0;}
  if(testing&&strstr(args,"--testviews")){
  // Camera modes: top, shoulder, first person; F6 hides the HUD; W walks along the view.
