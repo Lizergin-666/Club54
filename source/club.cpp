@@ -969,7 +969,7 @@ void resetRun(){
  ranks.fill(0);ice=hitSound=voiceWait=0;hitVariant=voiceVariant=0;queuedSweep=choosing=false;lvl=1;xp=bonusIndex=0;dropAt=10;
  draft.seed(testing?154u:GetTickCount());paintFX.clear();mist.clear();}
 
-vector<Guest> guests;vector<Body> falls;vector<Shot> shots;vector<Dust> sparks;vector<Loot> loot;
+vector<Guest> guests;vector<Body> falls;vector<Shot> shots;vector<Dust> sparks;vector<Loot> loot;bool lootDrops=false;
 constexpr int NX=92,NY=68;// Frozen records never receive forces or animation updates.
 struct Skeleton {array<V,15> x{};V lo,hi;float paint=0;};
 struct RestPose { V p; float yaw,seed; int type;bool articulated=false;Skeleton rig{};float settledAt=clockT;bool exposed=false; };
@@ -1500,7 +1500,8 @@ void hitGuest(int j,int id,V push,int damage){
  if(!dead)return;
  if(advanceRun())xp+=(e.type==0?40:20)*(100+5*ranks[7])/100;
  knock(j,push,explosive(id)?4:id==2?2:(id==1||id==4)?3:1);kills++;
- if(advanceRun()&&kills>=dropAt){
+ // Bonus drops are off until a new design (0.24.1); code kept for later.
+ if(advanceRun()&&lootDrops&&kills>=dropAt){
  dropAt=kills+(stage==RIDGE?26:13)+int(draft()%8);
  int item=bonusIndex%2==0?6+(bonusIndex/2)%3:(gun+1+int(draft()%5))%6;
  ++bonusIndex;
