@@ -47,7 +47,7 @@ V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
 float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;
 float topZoom=1,chaseDist=9;V camPan;bool camLocked=false;
-bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos;float mouseSens=1;
+bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos,muzzle,cursorHit;float mouseSens=1;
 bool hidePile=false,hideGuests=false,guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float camDist=4.5f;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
 float VP[16],IVP[16],projScale=1;V eyePos,eyeDir{1,0,0};
 void mulMat(const float*a,const float*b,float*o){for(int c=0;c<4;c++)for(int w=0;w<4;w++){float t=0;for(int k=0;k<4;k++)t+=a[k*4+w]*b[c*4+k];o[c*4+w]=t;}}
@@ -926,14 +926,14 @@ struct Guest{V p,v;int type;float seed,angle;int life;float climb=0,pace=0,phase
 struct Body{Guest g{};V v;float age=0,base=0,tilt=0,spin=0;int style=0;};
 struct Kit {const wchar_t* name;int color;float delay,speed,life,size;};
 constexpr Kit kits[]={
- {L"Пистолет",0xffe9bf,.20f,42,1,.084f},
- {L"Калаш",0xffb043,.083f,141,.28f,.074f},
- {L"Дробовик",0xff7650,.58f,108,.12f,.091f},
+ {L"Пистолет",0xffe9bf,.20f,42,2.f,.084f},
+ {L"Калаш",0xffb043,.083f,141,.62f,.074f},
+ {L"Дробовик",0xff7650,.58f,108,.8f,.091f},
  {L"РПГ",0xff5129,1.10f,20,1.6f,.24f},
  {L"Плазма",0x36ffe8,.145f,30,1.1f,.22f},
  {L"Ракетница",0xf45bff,.74f,24,1.36f,.165f}};
 bool explosive(int id){return id==3||id==5;}
-struct Shot{V p,v;float ttl;int color,id;float travel;shared_ptr<int> left{};};
+struct Shot{V p,v;float ttl;int color,id;float travel;shared_ptr<int> left{};V from{};};
 struct DropFX{V p,v;float ttl,size,angle;int color;bool chunk;};
 struct Stain{V p;float age,size,angle;int color;};
 struct Nova{V p;float age,radius;int color;};
@@ -1582,7 +1582,7 @@ void fireKit(V source,V delta){
  shared_ptr<int> left=gun==2?make_shared<int>(5):nullptr;
  for(int j=gun==2?-3:0;j<=(gun==2?3:0);j++){
  V d=dir(aim+j*.098f);float slope=delta.z/distance;
- shots.push_back({source,(d+Z*slope)*kit.speed,kit.life,kit.color,gun,explosive(gun)?distance:999.f,left});}
+ shots.push_back({source,(d+Z*slope)*kit.speed,kit.life,kit.color,gun,explosive(gun)?distance:999.f,left,source});}
 }
 void drawFX(){
  for(auto& m:stains)if(visible(m.p)){
@@ -1706,7 +1706,7 @@ void step(float dt){profT=Clock::now();
  foot=followFloor(foot,target,footSpeed,dt);}
  cameraTick(dt);
  if(stage==RIDGE)smoothAxis(mapLift,mapRate,max(0.f,peak-4.f),dt,3.f);
- V hand=hero+Z*(1.2f+foot),target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,1);
+ V hand=stage==BENCH?hero+Z*(1.2f+foot):hero+Z*(1.42f+foot)+dir(aim)*.55f,target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,1);
  float best=1e6;
  hoverOn=false;
  if(stage==RIDGE&&!fpsView){
@@ -1716,7 +1716,10 @@ void step(float dt){profT=Clock::now();
  float off=(screenPoint(u)-V{(mouseX*2-1)*cw,(mouseY*2-1)*ch}).len();if(off>=score)continue;
  V d=u-hand;bool blocked=false;for(float t=.08f;t<.95f&&!blocked;t+=.05f){V q=hand+d*t;blocked=q.z<pathHeight(q)-.1f;}
  if(!blocked){score=off;hoverOn=true;hoverPos=u;best=V{d.x,d.y}.len();}}
- target=hoverOn?hoverPos:planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,foot+1.2f);
+ {// Walk down the cursor's view line until it meets the floor or the heap.
+ float sx=(mouseX*2-1)*cw,sy=(mouseY*2-1)*ch;cursorHit=planePoint(sx,sy,0);
+ for(float z=14;z>0;z-=.06f){V q=planePoint(sx,sy,z);if(pathHeight(q)>=z){cursorHit=q;cursorHit.z=z;break;}}}
+ target=hoverOn?hoverPos:cursorHit;
  }
  aimLock=false;
  if(fpsView){
@@ -1730,15 +1733,19 @@ void step(float dt){profT=Clock::now();
  if(blocked)continue;
  float score=off*14+dist*.35f;if(score<bestScore){bestScore=score;target=c;aimLock=true;best=dist;}}
  lockPos=target;}
- if(autoFire&&!held&&!fpsView&&!hoverOn){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
+ if(autoFire&&!held&&!fpsView&&stage==RIDGE&&!hoverOn){
+ V u=(target-hand);u.z=0;u=u.unit();
+ for(auto& e:guests){V q=e.p-hand;q.z=0;float along=q.x*u.x+q.y*u.y;if(along<0||along>26)continue;
+ float off=fabsf(q.x*u.y-q.y*u.x);if(off<.7f)best=min(best,along);}}
+ if(autoFire&&!held&&!fpsView&&stage!=RIDGE&&!hoverOn){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
  V delta=target-hand;aim=atan2f(delta.y,delta.x);
  aimPitchGoal=clamp(atan2f(delta.z,max(.3f,V{delta.x,delta.y}.len())),-.85f,.75f);
  laserOn=!fpsView&&(stage==RIDGE||stage==FIGHT);
  if(laserOn){
  // Thin red beam: ends on the target, or where the heap would stop the shot.
- V u=delta.unit();float reach=hoverOn?delta.len():28.f,t=.3f;
- for(;t<reach;t+=.12f){V q=hand+u*t;if(q.z<pathHeight(q)-.05f)break;}
- laserA=hand+u*.35f;laserB=hand+u*min(t,reach);}
+ V u=delta.unit();float reach=delta.len(),t=.2f;
+ for(;t<reach-.15f;t+=.1f){V q=hand+u*t;if(q.z<pathHeight(q)-.05f)break;}
+ laserA=hand;laserB=hand+u*min(t,reach);}
  if((held||(autoFire&&(fpsView?aimLock:best<(stage==RIDGE?8.4f:26.f))))&&fireCD<=0&&stage!=BENCH){
  fireKit(hand,delta);
  }
@@ -1803,7 +1810,7 @@ void step(float dt){profT=Clock::now();
  if(d<nearest){nearest=d;next=j;}}
  if(next<0)break;
  bool gone=guests[next].life<=3;
- hitGuest(next,b.id,forward*(b.id==2?shove((kits[2].life-b.ttl)*speed):b.id==0?2.8f:b.id==1?1.6f:.48f),b.id==1?max(1,guests[next].life):b.id==2||b.id==4?3:1);
+ hitGuest(next,b.id,forward*(b.id==2?shove(min(.12f,kits[2].life-b.ttl)*speed):b.id==0?2.8f:b.id==1?1.6f:.48f),b.id==1?max(1,guests[next].life):b.id==2||b.id==4?3:1);
  if(b.id==1){if(++pierced>400)b.ttl=0;continue;}
  if(b.id==4){burst(b.p,b.color,9);if(novas.size()<16)novas.push_back({b.p,0,1.33f,b.color});}
  if(!b.left||--*b.left==0||!gone)b.ttl=0;
@@ -2080,6 +2087,7 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  if(gun==2||gun==4){for(float side:{-1.f,1.f})rod(hand+v*.09f*side,hand+v*.09f*side+gu*len,.055f,kit.color,gun==4?1:2);}
  if(gun==3||gun==5)rod(hand+gu*len*.68f,hand+gu*len,wide*1.23f,kit.color,2,3);
  if(gun==4)spot(hand+gu*len,.53,kit.color,.86f);
+ muzzle=hand+gu*len;
  if(flash>0){spot(hand+gu*len,1.28,kit.color,flash*18);glowLine(hand+gu*len,hand+gu*(len+.43f),.15f,ivory,flash*21);}}
  }
  if(showroom){auto t=[](V q){return V{q.x,.8944f*q.y-.4472f*q.z,.4472f*q.y+.8944f*q.z};};
@@ -2374,7 +2382,10 @@ void drawSprites(){
  sprite(b.p,b.size*(b.flash?.8f+.5f*t:.55f),b.spin,(fr%5)*.2f,.8f,.2f,.2f,1,.92f,.75f,(1-t)*(b.flash?1.f:.8f));glEnd();}
  glBindTexture(GL_TEXTURE_2D,glowTex);glBegin(GL_QUADS);
  for(auto& s:shots)if(s.id<3){V d=s.v*(1/max(1.f,s.v.len()));
- streak(s.p-d*2.2f,s.p,.16f,s.color,.55f);streak(s.p-d*1.1f,s.p,.05f,0xfff6e0,.95f);}
+ float len=min(2.9f,(s.p-s.from).len());
+ for(int k=0;k<5;k++){float a0=len*k/5,a1=len*(k+1)/5,fade=1-k/5.f;
+ streak(s.p-d*a1,s.p-d*a0,.16f*(1-.12f*k),s.color,.55f*fade*fade);
+ if(k<3)streak(s.p-d*(a1*.55f),s.p-d*(a0*.55f),.05f,0xfff6e0,.95f*fade);}}
  for(auto& s:shots)if(s.id>=3){V d=s.v*(1/max(1.f,s.v.len()));streak(s.p-d*1.6f,s.p,kits[s.id].size*2.4f,s.color,.7f);}
  for(auto& s:sparks)streak(s.p-s.v*.045f,s.p,.09f,s.col,.9f);
  glEnd();
@@ -2469,10 +2480,11 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  if(ice>0){V base=g.p+Z*(standing(g)+.06f);
  for(int j=0;j<4;j++){V a=base+dir(j*1.57f)*.41f;
  add(3,a+Z*.44f,X*.18f,Y*.19f,Z*(.56f+.16f*(j%2)),j%2?0x4599db:0x91eaff,2);}}}
- if(laserOn&&!fpsView&&playView&&stage!=BENCH){
- glowLine(laserA,laserB,.05f,0xff2a3a,.75f);spot(laserB,.22f,0xff3040,.95f);
- if(hoverOn){spot(hoverPos-Z*(1-.03f),.62f,0xff3b4a,.95f);spot(hoverPos+Z*.1f,.55f,0xff3b4a,.32f);}}
  if(!lab&&!(fpsView&&camMode==2))person(hero+Z*foot,aim,10,sinf(clockT*14)*heroSpeed/7.6f,0,0,false,true);
+ if(laserOn&&!fpsView&&playView&&stage!=BENCH){
+ V a=(muzzle-hero).len()<3?muzzle:laserA;
+ glowLine(a,laserB,.05f,0xff2a3a,.75f);spot(laserB,.22f,0xff3040,.95f);
+ if(hoverOn){spot(hoverPos-Z*(1-.03f),.62f,0xff3b4a,.95f);spot(hoverPos+Z*.1f,.55f,0xff3b4a,.32f);}}
  drawFX();
  for(auto& s:shots){if(s.id<3)continue;
  float rad=kits[s.id].size;glowLine(s.p-s.v*(s.id>=3?.083f:.023f),s.p,rad,s.color,1.48);
@@ -2703,7 +2715,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.29",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.30",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2715,7 +2727,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.29":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.30":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2771,7 +2783,7 @@ void hud(){
  rect(50,y,445,49,active?cyan:0x242034);txt(70,y+32,settingsOpen?(i==0?L"ЯРКОСТЬ     <   "+n(int(roundf(bright*100)))+L"%   >":i==1?L"ГАММА       <   "+n(int(roundf(gammaV*100)))+L"%   >":i==2?L"ЦВЕТ        <   "+n(int(roundf(satV*100)))+L"%   >":i==3?L"МЫШЬ        <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(L"НАЗАД")):stage!=MENU&&pauseGame?(i==0?wstring(L"ПРОДОЛЖИТЬ"):i==1?wstring(L"НАСТРОЙКИ"):wstring(L"В МЕНЮ")):stage==MENU?(i==4?L"05     МЫШЬ   <   "+n(int(roundf(mouseSens*100)))+L"%   >":wstring(labels[i])):i?L"В МЕНЮ":pauseGame?L"ПРОДОЛЖИТЬ":L"ЕЩЁ РАЗ",active?ink:ivory);}
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.29    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.30    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
  if(runMode()){
@@ -2994,7 +3006,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.29   /   Clear",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.30   /   Beam",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3113,6 +3125,19 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=1;chooseMenu();if(!settingsOpen)return 140;
  focus=0;action(VK_RIGHT);if(bright<1.19f)return 141;render();hud();snap("settings.bmp");
  focus=4;chooseMenu();if(settingsOpen)return 142;return 0;}
+ if(testing&&strstr(args,"--testlaser")){
+ // The cursor point lands on the floor or the heap exactly under the cursor; the beam starts at the muzzle.
+ beginMode(RIDGE);autoFire=false;crowdStop=true;guests.clear();
+ for(int y=-5;y<=5;y++)for(int x=-5;x<=5;x++){float h=max(0.f,3.f-.5f*sqrtf(float(x*x+y*y)));
+ for(int n=0;n<int(h/.31f);n++){Body b;b.g={V{6.f+x*.8f,4.f+y*.8f,0},{},int(rng()%10),rnd(0,6.28f),rnd(0,6.28f),1};land(b);}}
+ for(int i=0;i<30;i++)step(1.f/120);
+ float worst=0;int k=0;
+ render();V top=V{6,4,pathHeight(V{6,4})};V hs=screenPoint(top);
+ for(V m:{V{.62f,.42f},V{.70f,.30f},V{.5f+.5f*hs.x/cw,.5f+.5f*hs.y/ch}}){mouseX=m.x;mouseY=m.y;render();step(1.f/120);render();
+ V sp=screenPoint(cursorHit),want{(mouseX*2-1)*cw,(mouseY*2-1)*ch};float err=(sp-want).len();worst=max(worst,err);
+ log<<"cursor "<<m.x<<","<<m.y<<" hit z "<<cursorHit.z<<" err "<<err<<" muzzle-hero "<<(muzzle-hero).len()<<endl;
+ hud();snap(("laser"+to_string(k++)+".bmp").c_str());}
+ return worst<.3f?0:150;}
  if(testing&&strstr(args,"--testak")){
  beginMode(RIDGE);autoFire=false;selectKit(1);
  for(int i=0;i<120*20;i++){step(1.f/120);inv=1;hp=100;}
