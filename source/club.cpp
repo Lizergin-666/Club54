@@ -45,7 +45,7 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-float heroGrade=0;int camMode=0;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
+bool guestVoices=false,aimLock=false;V lockPos;float heroGrade=0;int camMode=0;float lookYaw=0,lookPitch=-.1f;bool fpsView=false,hudOff=false;
 float VP[16],IVP[16],projScale=1;V eyePos,eyeDir{1,0,0};
 void mulMat(const float*a,const float*b,float*o){for(int c=0;c<4;c++)for(int w=0;w<4;w++){float t=0;for(int k=0;k<4;k++)t+=a[k*4+w]*b[c*4+k];o[c*4+w]=t;}}
 void invMat(const float*m,float*o){
@@ -1496,7 +1496,7 @@ void hitGuest(int j,int id,V push,int damage){
  if(hitSound<=0){cue(13+(hitVariant++%3));hitSound=.076f;}
  if(dead&&voiceWait<=0){
  unsigned choice=(femaleLook(e.type)?1:0)+2*(voiceVariant++%2);
- cue(16+choice);voiceWait=.33f+.045f*(voiceVariant%3);}
+ if(guestVoices)cue(16+choice);voiceWait=.33f+.045f*(voiceVariant%3);}
  if(!dead)return;
  if(advanceRun())xp+=(e.type==0?40:20)*(100+5*ranks[7])/100;
  knock(j,push,explosive(id)?4:id==2?2:(id==1||id==4)?3:1);kills++;
@@ -1649,15 +1649,21 @@ void step(float dt){
  if(projected.len()<score){score=projected.len();target.z=u.z;}}
  target=planePoint((mouseX*2-1)*cw,(mouseY*2-1)*ch,target.z);
  }
+ aimLock=false;
  if(fpsView){
- float hit=45;
- for(float t=.5f;t<45;t+=.35f){V q=eyePos+eyeDir*t;if(q.z<pathHeight(q)){hit=t;break;}}
- for(auto& e:guests){V c=e.p+Z*(standing(e)+1);V d=c-eyePos;float t=d.x*eyeDir.x+d.y*eyeDir.y+d.z*eyeDir.z;
- if(t>.3f&&t<hit&&(d-eyeDir*t).len()<.8f)hit=t;}
- target=eyePos+eyeDir*hit;}
- if(autoFire&&!held){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
+ // The mouse only turns the camera. Aim locks on the best guest in front of the hero
+ // (cone of ~35 degrees around the view, clear line over the heap).
+ float bestScore=1e9;target=hand+dir(lookYaw)*12;
+ for(auto& e:guests){V c=e.p+Z*(standing(e)+1);V d=c-hand;float dist=V{d.x,d.y}.len();
+ if(dist<.6f||dist>28)continue;
+ float a=atan2f(d.y,d.x)-lookYaw,off=fabsf(atan2f(sinf(a),cosf(a)));if(off>.62f)continue;
+ bool blocked=false;for(float t=.15f;t<.96f&&!blocked;t+=.08f){V q=hand+d*t;blocked=q.z<pathHeight(q)-.15f;}
+ if(blocked)continue;
+ float score=off*14+dist*.35f;if(score<bestScore){bestScore=score;target=c;aimLock=true;best=dist;}}
+ lockPos=target;}
+ if(autoFire&&!held&&!fpsView){for(auto& e:guests){float d=(e.p-hero).len();if(d<best){best=d;target=e.p+Z*(standing(e)+1);}}}
  V delta=target-hand;aim=atan2f(delta.y,delta.x);
- if((held||(autoFire&&best<(stage==RIDGE?8.4f:26.f)))&&fireCD<=0&&stage!=BENCH){
+ if((held||(autoFire&&(fpsView?aimLock:best<(stage==RIDGE?8.4f:26.f))))&&fireCD<=0&&stage!=BENCH){
  fireKit(hand,delta);
  }
  pickups(dt);
@@ -2336,7 +2342,6 @@ void render(){invDist=0;axes(!lab&&!showroom&&(runMode()||stage==CLUB));iceTime=
  for(int i=-4;i<=4;i++)box(p+Y*(i*.71f)+Z*2.54,.44,.105,.036,steel,2);
  for(int j=-3;j<=3;j++){V q=p+X+Y*j+Z*.32;ball(q,.72,.72,.31,steel,2);rod(q,q+dir(clockT*14)*.71,.088,cyan,1);}
  spot(p+Z*2.8,2,gold,beat);}
- if(stage!=MENU&&!lab&&!(fpsView&&camMode==2))crown(hero+Z*foot);
  if(fpsView&&camMode==2){
  V r={-sinf(lookYaw),cosf(lookYaw),0},u=cross(eyeDir,r).unit();if(u.z<0)u=u*-1;
  float kick=sat(1-fireCD*6);V g=eyePos+eyeDir*(.40f-.035f*(1-kick))+r*.16f-u*.15f;
@@ -2448,6 +2453,10 @@ void badge(float x,float y,int t,float life,float alpha){
  else{bar(-8,-2,9,-2,5,ivory);bar(-4,0,-7,9,5,tint);bar(-3,3,2,3,2,ivory);bar(2,0,2,4,2,ivory);}}
  glPopMatrix();
 }
+void aimMark(float& x,float& y,float w,float h){
+ if(!fpsView)return;x=w*.5f;y=h*.5f;float nx,ny,u;
+ if(aimLock&&toScreen(lockPos,nx,ny,u)){x=(nx*.5f+.5f)*w;y=(.5f-ny*.5f)*h;
+ for(float j:{-1.f,1.f}){rect(x+j*16-1,y-16,2,10,gold);rect(x+j*16-1,y+6,2,10,gold);rect(x-16,y+j*16-1,10,2,gold);rect(x+6,y+j*16-1,10,2,gold);}}}
 void lootLabels(float w,float h){
  for(auto& l:loot){
  V p=l.p+Z*(pathHeight(l.p)+.72f);V label=screenPoint(p);
@@ -2531,7 +2540,7 @@ void hud(){
  if(choosing){showChoice(w,h);return;}
  if(hudOff&&!panel()&&!showroom&&stage!=BENCH){
  if(runMode())lootLabels(w,h);
- float x=mouseX*w,y=mouseY*h;rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);return;}
+ float x=mouseX*w,y=mouseY*h;aimMark(x,y,w,h);rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);return;}
  if(runMode()&&!pauseGame)lootLabels(w,h);
  if(!showroom){rect(w-347,151,328,67,ink,.85);
  txt(w-332,175,L"H   Тени    "+shadowLabel(),lights?cyan:gold,3);
@@ -2619,7 +2628,7 @@ void hud(){
  if(cleanX<36){rect(w*.5f-174,127,348,34,ink,.84);txt(w*.5f-161,150,L"Вал  "+n(pushed)+L"    Через верх  "+n(overTop),gold);}
  if(stage!=BENCH){
  if(canOrbit()&&!fpsView)drawDial(w,h);
- float x=mouseX*w,y=mouseY*h;
+ float x=mouseX*w,y=mouseY*h;aimMark(x,y,w,h);
  if(!turning&&!overDial(x,y)&&!drawer){rect(x-10,y,21,1,cyan);rect(x,y-10,1,21,cyan);}
  rect(18,h-64,min(1290.f,w-36),48,ink,.84);
  txt(30,h-34,L"WASD   Бег    ЛКМ   Огонь    F   Авто    Пробел   Рывок    C   Клининг "+(cleanCD>0?dec(cleanCD):wstring(L"OK"))+L"    Tab   Обзор    F7   Камера    F6   Скрыть всё    Esc   Пауза",ivory,3);
