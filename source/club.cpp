@@ -122,7 +122,10 @@ GLuint floorP,modelP,vao,ib;
 struct Inst{V o,a,b,c,rgb;float kind;V fit{};};
 bool couture=true,showroom=false;
 int pickLook=10;float turn=0;
-constexpr int meshes=11;
+constexpr int meshes=112;
+// Weapon models: each colour part of each weapon is one mesh (index >= 11).
+struct WeaponPart{int k;V color;};vector<WeaponPart> weaponParts[6];bool weaponModels=false;
+const float weaponLen[6]={.42f,1.f,1.f,1.05f,.86f,.86f},weaponGrip[6]={.2f,.3f,.24f,.3f,.3f,.3f},weaponLift[6]={.0f,.08f,.02f,.06f,.06f,.06f};
 bool depthStyle=true;vector<Inst> core;vector<Inst> group[meshes];int first[meshes],num[meshes];
 vector<V> meshCPU;
 // Shadow depth and screen-space ambient occlusion. GL 3.3 compatibility.
@@ -808,6 +811,8 @@ void main(){
  for(int i=0;i<slices;i++)for(int j=0;j<rows;j++){
  V a=pt(i,j),b=pt(i+1,j),c=pt(i+1,j+1),d=pt(i,j+1);
  if(j>0)face(a,b,c,k==2);if(j<rows-1)face(a,c,d,k==2);}
+ }else if(k>=11){
+ // Weapon parts are appended after the loop.
  }else if(k>=6){
  // Hand-shaped profiles. Each row is height, front radius, side radius, front offset.
  struct Section{float z,x,y,f;};
@@ -826,6 +831,18 @@ void main(){
  face(vert(i+1,0),vert(i,0),Z*-1);face(vert(i,last),vert(i+1,last),Z);}
  }else{face(X*-1-Y,X-Y,X+Y);face(X*-1-Y,X+Y,Y-X);}
  num[k]=verts.size()/2-first[k];
+ if(k==10){// Weapon models.
+ wchar_t path[2048];GetModuleFileNameW(nullptr,path,2048);wstring base(path);base.resize(base.find_last_of(wchar_t(92))+1);
+ FILE* w=_wfopen((base+L"weapons.dat").c_str(),L"rb");int next=11;
+ if(w){int count=0;bool ok=fread(&count,4,1,w)==1&&count==6;
+ for(int g=0;g<6&&ok;g++){int parts=0;ok=fread(&parts,4,1,w)==1;
+ for(int p=0;p<parts&&ok;p++){float c[3];int nt=0;ok=fread(c,4,3,w)==3&&fread(&nt,4,1,w)==1&&nt>0&&nt<100000;if(!ok)break;
+ vector<float> t(size_t(nt)*18);ok=fread(t.data(),4,t.size(),w)==t.size();if(!ok||next>=meshes)break;
+ first[next]=verts.size()/2;for(size_t i=0;i<t.size();i+=6){verts.push_back({t[i],t[i+1],t[i+2]});verts.push_back({t[i+3],t[i+4],t[i+5]});}
+ num[next]=verts.size()/2-first[next];weaponParts[g].push_back({next,{c[0],c[1],c[2]}});next++;}}
+ fclose(w);weaponModels=ok;}
+ for(;next<meshes;next++){first[next]=verts.size()/2;num[next]=0;}
+ break;}
  }
  GLuint vb;GenBuffers(1,&vb);BindBuffer(GL_ARRAY_BUFFER,vb);BufferData(GL_ARRAY_BUFFER,verts.size()*sizeof(V),verts.data(),GL_STATIC_DRAW);
  GenBuffers(1,&ib);
@@ -893,7 +910,8 @@ void paint(){
  Uniform1i(GetUniformLocation(p,"deep"),depthStyle&&relief&&playView);Uniform1i(GetUniformLocation(p,"iced"),iceTime>0);Uniform1i(GetUniformLocation(p,"terrainTex"),4);Uniform1i(GetUniformLocation(p,"reliefOn"),relief&&playView&&!(fpsView&&p==modelP));Uniform4f(GetUniformLocation(p,"eyeW"),eyePos.x,eyePos.y,eyePos.z,fpsView?1.f:0.f);Uniform4f(GetUniformLocation(p,"orbit"),cs,sn,slope,scaleY);Uniform4f(GetUniformLocation(p,"view"),cam.x,cam.y,cw,-ch);
  Uniform4f(GetUniformLocation(p,"clk"),clockT,beat,fx?1:.15,metalFloor?1:0);if(p==floorP)Uniform1i(GetUniformLocation(p,"armor"),2);
  if(p==floorP)glDrawArrays(GL_TRIANGLES,0,3);}
- for(int k:{0,1,2,3,6,7,8,9,10,4,5}){
+ static vector<int> order;if(order.empty()){order={0,1,2,3,6,7,8,9,10};for(int k=11;k<meshes;k++)if(num[k])order.push_back(k);order.push_back(4);order.push_back(5);}
+ for(int k:order){
  if(k==4)peoplePass(true);if(k==4&&(lights&2)&&!fpsView)ambient();
  if((k>=1&&k<=3)||k>=6){glEnable(GL_DEPTH_TEST);glDepthMask(1);glDisable(GL_BLEND);}
  else{glDepthMask(0);glEnable(GL_BLEND);glBlendFunc(GL_SRC_ALPHA,k?GL_ONE:GL_ONE_MINUS_SRC_ALPHA);
@@ -2131,11 +2149,17 @@ void person(V p,float a,int id,float stride,float tilt=0,float seed=0,bool aslee
  float len=gun==0?.47f:gun==1?.92f:gun==2?.9f:gun==3?1.1f:gun==4?.82f:.71f;
  float wide=gun==3?.145f:gun>=4?.12f:.078f;
  hand+=gz*.048f-gu*(flash*.84f);
+ if(weaponModels&&!weaponParts[gun].empty()){
+ float L=weaponLen[gun];V o=hand-gu*(L*weaponGrip[gun])+gz*(L*weaponLift[gun]);V gv=cross(gz,gu);
+ for(auto& wp:weaponParts[gun])group[wp.k].push_back({o,gu*L,gv*L,gz*L,wp.color,0});
+ len=L*(1-weaponGrip[gun]);hand+=gz*(L*weaponLift[gun]);
+ if(gun==4)spot(hand+gu*len,.4f,kit.color,.6f);
+ }else{
  add(1,hand+gu*len*.38f,gu*len*.48f,v*wide,gz*wide,ink,0);
  add(1,hand+gu*len*.43f+gz*wide,gu*len*.41f,v*wide*.8f,gz*.028f,kit.color,1);
  if(gun==2||gun==4){for(float side:{-1.f,1.f})rod(hand+v*.09f*side,hand+v*.09f*side+gu*len,.055f,kit.color,gun==4?1:2);}
  if(gun==3||gun==5)rod(hand+gu*len*.68f,hand+gu*len,wide*1.23f,kit.color,2,3);
- if(gun==4)spot(hand+gu*len,.53,kit.color,.86f);
+ if(gun==4)spot(hand+gu*len,.53,kit.color,.86f);}
  muzzle=hand+gu*len;
  if(flash>0){spot(hand+gu*len,1.28,kit.color,flash*18);glowLine(hand+gu*len,hand+gu*(len+.43f),.15f,ivory,flash*21);}}
  }
@@ -2785,7 +2809,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.32",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.33",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2797,7 +2821,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.32":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.33":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2855,7 +2879,7 @@ void hud(){
  else if(slotsOpen)txt(50,menuTop()-18,slotsOpen==1?L"СОХРАНИТЬ   /   выбери слот":L"ЗАГРУЗИТЬ   /   выбери слот",gold,3);
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.32    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.33    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  if(slotFlash>nowS())txt(640,200,slotNote,cyan,3);
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
@@ -3119,7 +3143,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.32   /   Spray",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.33   /   Arms",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3233,6 +3257,12 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  {float zmin=9,zmax=-9,amin=9,amax=-9;int big=0;for(int i=0;i<dancers[0].nv;i++){short* q=&neutral[i*10];if(q[8]>10000){big++;continue;}zmin=min(zmin,q[2]*.0001f);zmax=max(zmax,q[2]*.0001f);amin=min(amin,q[8]*.0001f);amax=max(amax,q[8]*.0001f);}
  log<<"pos z "<<zmin<<".."<<zmax<<" attr8 "<<amin<<".."<<amax<<" big "<<big<<" nv "<<dancers[0].nv<<" shoulder "<<dancers[0].anchors[139][3].z<<" hand "<<dancers[0].anchors[139][8].x<<","<<dancers[0].anchors[139][8].z<<endl;}
  for(float p:{.7f,0.f,-.8f}){aimPitchGoal=aimPitch=p;travel={.001f,0};render();travel={};render();snap(("pitch"+to_string(int(p*10))+".bmp").c_str());}
+ camMode=0;return 0;}
+ if(testing&&strstr(args,"--testguns")){
+ beginMode(RIDGE);autoFire=false;crowdStop=true;guests.clear();for(int i=0;i<30;i++)step(1.f/120);
+ if(!weaponModels)return 180;
+ camMode=3;lookYaw=aim+pi*.5f;lookPitch=-.12f;chaseDist=2.6f;
+ for(int g=0;g<6;g++){gun=g;aimPitchGoal=aimPitch=0;flash=0;travel={.001f,0};render();travel={};render();snap(("gun"+to_string(g)+".bmp").c_str());}
  camMode=0;return 0;}
  if(testing&&strstr(args,"--testsettings")){
  beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=3;chooseMenu();if(!settingsOpen)return 140;
