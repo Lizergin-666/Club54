@@ -45,7 +45,7 @@ bool classic=false,drawer=false;int dragLens=-1;
 float edgeTurn=0,turnRate=0,trackZ=0,trackSpeed=0,footSpeed=0,paceDJ=0;bool autoEdge=true;
 V glide;float invDist=0,focusDepth=0,sizeLift=0;
 // Camera modes: 0 top (classic), 1 over the shoulder, 2 first person.
-float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;int aimMode=0;bool godMode=true;V smoothHit{};bool smoothInit=false;double slotFlash=0;std::wstring slotNote;wstring slotLabel(int);int slotsOpen=0;// 1 save, 2 load
+float aimPitch=0,aimPitchGoal=0,bright=1.15f,gammaV=1.12f,satV=1.05f;bool settingsOpen=false;bool materials=false;float matMean[6][3]={};int aimMode=0;bool godMode=true;V smoothHit{};bool smoothInit=false;double slotFlash=0;std::wstring slotNote;wstring slotLabel(int);int slotsOpen=0;// 1 save, 2 load
 constexpr int SLOTS=5;
 float heapLOD=9,topZoom=1,chaseDist=9,shoulderDist=3.9f,fpFov=80;V camPan;bool camLocked=false;
 bool laserOn=false,hoverOn=false;V laserA,laserB,hoverPos,muzzle,cursorHit;float mouseSens=1;
@@ -109,7 +109,7 @@ A(PFNGLATTACHSHADERPROC,AttachShader) A(PFNGLLINKPROGRAMPROC,LinkProgram) A(PFNG
 A(PFNGLUSEPROGRAMPROC,UseProgram) A(PFNGLGETUNIFORMLOCATIONPROC,GetUniformLocation) A(PFNGLUNIFORM4FPROC,Uniform4f) \
 A(PFNGLGENBUFFERSPROC,GenBuffers) A(PFNGLBINDBUFFERPROC,BindBuffer) A(PFNGLBUFFERDATAPROC,BufferData) \
 A(PFNGLENABLEVERTEXATTRIBARRAYPROC,EnableVertexAttribArray) A(PFNGLVERTEXATTRIBPOINTERPROC,VertexAttribPointer) \
-A(PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXPROC,DrawElementsInstancedBaseVertex) A(PFNGLGENERATEMIPMAPPROC,GenerateMipmap) A(PFNGLVERTEXATTRIBDIVISORPROC,VertexAttribDivisor) A(PFNGLDRAWARRAYSINSTANCEDPROC,DrawArraysInstanced) \
+A(PFNGLDRAWELEMENTSINSTANCEDBASEVERTEXPROC,DrawElementsInstancedBaseVertex) A(PFNGLGENERATEMIPMAPPROC,GenerateMipmap) A(PFNGLTEXIMAGE3DPROC,TexImage3D) A(PFNGLVERTEXATTRIBDIVISORPROC,VertexAttribDivisor) A(PFNGLDRAWARRAYSINSTANCEDPROC,DrawArraysInstanced) \
 A(PFNGLACTIVETEXTUREPROC,ActiveTexture) A(PFNGLUNIFORM1IPROC,Uniform1i) A(PFNGLUNIFORMMATRIX4FVPROC,UniformMatrix4fv) A(PFNGLGENFRAMEBUFFERSPROC,GenFramebuffers) A(PFNGLBINDFRAMEBUFFERPROC,BindFramebuffer) A(PFNGLFRAMEBUFFERTEXTURE2DPROC,FramebufferTexture2D) A(PFNGLCHECKFRAMEBUFFERSTATUSPROC,CheckFramebufferStatus) A(PFNGLGENVERTEXARRAYSPROC,GenVertexArrays) A(PFNGLBINDVERTEXARRAYPROC,BindVertexArray)
 #define DECL(t,n) t n;
 API_LIST(DECL)
@@ -470,6 +470,18 @@ void setup(){
  API_LIST(GET)
  auto interval=(BOOL(WINAPI*)(int))wglGetProcAddress("wglSwapIntervalEXT");if(interval)interval(testing?0:1);
  initShadow();
+ {// Material textures (unit 7).
+ wchar_t path[2048];GetModuleFileNameW(nullptr,path,2048);wstring base(path);base.resize(base.find_last_of(wchar_t(92))+1);
+ FILE* t=_wfopen((base+L"textures.dat").c_str(),L"rb");int n=0,sz=0;
+ if(t&&fread(&n,4,1,t)==1&&fread(&sz,4,1,t)==1&&n>0&&n<=6&&sz>0&&sz<=2048){
+ vector<unsigned char> px(size_t(n)*sz*sz*3);bool ok=true;
+ for(int i=0;i<n&&ok;i++){ok=fread(matMean[i],4,3,t)==3&&fread(&px[size_t(i)*sz*sz*3],1,size_t(sz)*sz*3,t)==size_t(sz)*sz*3;}
+ if(ok){GLuint tex;glGenTextures(1,&tex);ActiveTexture(GL_TEXTURE7);glBindTexture(GL_TEXTURE_2D_ARRAY,tex);
+ glPixelStorei(GL_UNPACK_ALIGNMENT,1);TexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_SRGB8,sz,sz,n,0,GL_RGB,GL_UNSIGNED_BYTE,px.data());
+ glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+ glTexParameterf(GL_TEXTURE_2D_ARRAY,0x84FE,8.f);GenerateMipmap(GL_TEXTURE_2D_ARRAY);ActiveTexture(GL_TEXTURE0);materials=true;
+ for(int i=0;i<n;i++)for(int c=0;c<3;c++)matMean[i][c]=powf(matMean[i][c],2.2f);}}
+ if(t)fclose(t);}
  glGenTextures(1,&colorGrab);glBindTexture(GL_TEXTURE_2D,colorGrab);
  for(int k:{GL_TEXTURE_MIN_FILTER,GL_TEXTURE_MAG_FILTER})glTexParameteri(GL_TEXTURE_2D,k,GL_LINEAR);
  for(int k:{GL_TEXTURE_WRAP_S,GL_TEXTURE_WRAP_T})glTexParameteri(GL_TEXTURE_2D,k,GL_CLAMP_TO_EDGE);
@@ -607,6 +619,7 @@ mat3x4 skinPose(vec3 q,float code){
  return m;
 }
 uniform mat4 vp;uniform int fp;uniform int deep;layout(location=9)in vec3 fit;flat out float paintMark;flat out vec3 root;uniform vec4 lensA,lensB;uniform vec4 orbit;uniform vec4 view,clk,sun,origin;flat out float fade;flat out int actor;out vec3 world;out vec3 localPos;flat out float fabric;out vec3 col;out vec2 uv;flat out float mode;
+flat out float texL;
 void main(){
  vec3 w=o+mat3(a,b,c)*pos;w.z+=(rest.x>0.?fit.y:fit.x)*(1.-smoothstep(1900.,8600.,rest.y));vec3 sn;root=o;paintMark=fit.z;
  if(tint.w==-8.)w=pos.y<0.?(pos.x<0.?o:a):(pos.x<0.?b:c);
@@ -618,6 +631,7 @@ void main(){
  if(revealDJ!=0)gl_Position.z-=.54/300.;
  localPos=pos;mode=tint.w<=-1000.?0.:tint.w;
  if(mode>=100.){mode-=100.;if(deep==0)gl_Position.z-=1.05/300.;}
+ texL=-1.;if(mode>=40.&&mode<50.){texL=mode-40.;mode=texL==3.?2.:0.;}
  fabric=mode>=20.?mode-19.:0.;
  if(fabric>.5)mode=fabric==2.?2.:0.;
  uv=pos.xy;col=tint.rgb;
@@ -653,6 +667,7 @@ void main(){
  }
 })",(string("#version 330\n")+shadowCode+R"(
 uniform int revealDJ;uniform int deep;flat in float paintMark;flat in vec3 root;uniform vec4 lensA,lensB;uniform vec4 orbit;flat in float fade;flat in int actor;uniform int reliefOn;uniform int iced;uniform sampler2D terrainTex;in vec3 world;in vec3 localPos;flat in float fabric;in vec3 col;in vec2 uv;flat in float mode;out vec4 frag;uniform vec4 eyeW;
+flat in float texL;uniform sampler2DArray matTex;uniform vec4 matMean[6];
 void main(){
  if(revealDJ!=0){
  float t=smoothstep(.06,1.8,world.z-root.z);
@@ -682,6 +697,11 @@ void main(){
  if(mode>=5.&&mode<7.)k=(mode-5.)*max(0.,1.-abs(length(uv)-.94)*24.);
  if(mode>=7.)k=(mode-7.)*pow(max(0.,1.-abs(uv.y)),3.)*(mode<7.03?max(0.,1.-uv.x*uv.x):1.);
  vec3 albedo=col;
+ if(texL>=0.){// Triplanar material detail in world space; tint keeps the scene palette.
+ vec3 n=normalize(cross(dFdx(world),dFdy(world)));vec3 bw=pow(abs(n),vec3(4.));bw/=bw.x+bw.y+bw.z;
+ float sc=texL==1.?.42:texL==0.?.55:texL==3.?.5:.7;int L=int(texL+.5);
+ vec3 t=texture(matTex,vec3(world.yz*sc,texL)).rgb*bw.x+texture(matTex,vec3(world.xz*sc,texL)).rgb*bw.y+texture(matTex,vec3(world.xy*sc,texL)).rgb*bw.z;
+ albedo*=clamp(t/max(vec3(.03),matMean[L].rgb),0.,2.6);}
  if(fabric==8.&&((reliefOn==1&&actor==2)||fade>.01)){albedo=col;}else if(fabric==8.){
  vec3 q=localPos;float x=abs(q.x),y=q.y;
  float seam=min(abs(y-.99),abs(y-1.205-.78*x));
@@ -908,7 +928,8 @@ void paint(){
  Uniform1i(GetUniformLocation(p,"djMap"),5);
  Uniform4f(GetUniformLocation(p,"dj"),djOrigin.x,djOrigin.y,djOrigin.z,(djShadow&&playView&&djFrame>=0)?1.f:0.f);
  Uniform1i(GetUniformLocation(p,"deep"),depthStyle&&relief&&playView);Uniform1i(GetUniformLocation(p,"iced"),iceTime>0);Uniform1i(GetUniformLocation(p,"terrainTex"),4);Uniform1i(GetUniformLocation(p,"reliefOn"),relief&&playView&&!(fpsView&&p==modelP));Uniform4f(GetUniformLocation(p,"eyeW"),eyePos.x,eyePos.y,eyePos.z,fpsView?1.f:0.f);Uniform4f(GetUniformLocation(p,"orbit"),cs,sn,slope,scaleY);Uniform4f(GetUniformLocation(p,"view"),cam.x,cam.y,cw,-ch);
- Uniform4f(GetUniformLocation(p,"clk"),clockT,beat,fx?1:.15,metalFloor?1:0);if(p==floorP)Uniform1i(GetUniformLocation(p,"armor"),2);
+ Uniform4f(GetUniformLocation(p,"clk"),clockT,beat,fx?1:.15,metalFloor?1:0);
+ if(p==modelP){Uniform1i(GetUniformLocation(p,"matTex"),7);for(int i=0;i<6;i++)Uniform4f(GetUniformLocation(p,("matMean["+to_string(i)+"]").c_str()),matMean[i][0],matMean[i][1],matMean[i][2],0);}if(p==floorP)Uniform1i(GetUniformLocation(p,"armor"),2);
  if(p==floorP)glDrawArrays(GL_TRIANGLES,0,3);}
  static vector<int> order;if(order.empty()){order={0,1,2,3,6,7,8,9,10};for(int k=11;k<meshes;k++)if(num[k])order.push_back(k);order.push_back(4);order.push_back(5);}
  for(int k:order){
@@ -2323,7 +2344,7 @@ void lounge(){
  int glow=(i%3)?0xfca752:0xf7517c;
  ball(p+Z*.1f,.44,.44,.095,steel,2);
  rod(p+Z*.12f,p+Z*.94f,.095f,steel,2);
- ball(p+Z*.94f,1.02,1.02,.095,0x9a6433,2);
+ ball(p+Z*.94f,1.02,1.02,.095,0x9a6433,materials?40:2);
  ball(p+Z*1.0f,.99,.99,.092,0x3d2636);
  for(int j:{-1,1}){
  V q=p+X*(1.32f*j)+Y*.28f;
@@ -2335,16 +2356,16 @@ void lounge(){
  ball(cup+Z*1.33f,.1,.1,.11,gold,2);}
  rod(p+Z*1.08f,p+Z*1.45f,.034f,gold,2);
  ball(p+Z*1.48f,.205,.205,.16,glow,1);spot(p+Z*1.56f,1.74f,glow,.42f);
- box(p+Y*2.65f+Z*.44f,2.12,.68,.38,0x77182f);
- box(p+Y*3.15f+Z*.94f,2.12,.22,.61,0x580f29);
+ box(p+Y*2.65f+Z*.44f,2.12,.68,.38,0x77182f,materials?42:0);
+ box(p+Y*3.15f+Z*.94f,2.12,.22,.61,0x580f29,materials?42:0);
  }}
 void decor(){
  if(playView&&!lab)lounge();
  float t=clockT;
  for(int i=-31;i<=31;i+=2){
  if(visible({float(i),-25},8)){
- float x=i;box({x,-24.7f,1.2},1.02,1.05,1.2,0x321b2d);
- box({x,-24.6f,2.45},1.015,1.14,.105,0x563632,0);
+ float x=i;box({x,-24.7f,1.2},1.02,1.05,1.2,materials?0x3e1e10:0x321b2d,materials?40:0);
+ box({x,-24.6f,2.45},1.015,1.14,.105,materials?0x5a3220:0x563632,materials?40:0);
  box({x,-23.624f,2.11},1.01,.049,.044,gold,1);
  box({x,-23.62f,.21},1.01,.052,.068,pink,1);
  for(int j=0;j<5;j++){
@@ -2359,19 +2380,21 @@ void decor(){
  for(int j:{-1,1}){
  float x=33.7f*j;
  if(i%6==1||i%6==-1){if(abs(i)<22&&visible({x,float(i)},5)){
- box({x,float(i),.53},.81,1.95,.5,0x941731);
- box({x+.63f*j,float(i),1.18f},.24,2.02,.67,0x700c2b);
- for(int s:{-1,1})box({x,float(i)+s*1.85f,.91},.84,.18,.49,0xac1832);}}
+ float lk=materials?42:0;
+ box({x,float(i),.53},.81,1.95,.5,0x941731,lk);
+ box({x+.63f*j,float(i),1.18f},.24,2.02,.67,0x700c2b,lk);
+ for(int s:{-1,1})box({x,float(i)+s*1.85f,.91},.84,.18,.49,0xac1832,lk);}}
  }
  }
  for(int j:{-1,1}){
  person({j*6.f,-25.93f,1.66f},1.57f+.19f*sinf(t),11,0);
  for(float y=-22;y<25;y+=11){
  V base={j*35.f,y};if(!visible(base,6))continue;
- for(float q:{-.25f,.25f})rod(base+Y*q,base+Y*q+Z*5,.092,steel,2);
- for(int k=0;k<5;k++)rod(base+Z*k+Y*.25,base+Z*(k+1)-Y*.25,.038,steel,2);
+ for(float q:{-.25f,.25f})rod(base+Y*q,base+Y*q+Z*5,.092,steel,materials?43:2);
+ for(int k=0;k<5;k++)rod(base+Z*k+Y*.25,base+Z*(k+1)-Y*.25,.038,steel,materials?43:2);
  spot(base+Z*4.9,3,j>0?pink:cyan,.83);
  }}
+ if(materials)for(int i=-34;i<=34;i+=4)if(visible({float(i),-29},6))box({float(i),-29.2f,4.f},2.f,.3f,4.f,0x4a3a36,41);
  V disco={0,-24.8,4.25};ball(disco,1.11,1.11,1.11,steel,2);
  for(int i=0;i<36;i++){float a=i*2.39996f+t*.87f,z=(i-18)*.055f;V p=disco+dir(a)*sqrtf(1-z*z)*1.115+Z*z;box(p,.073,.073,.072,i%3?ivory:cyan,1);}
  for(int s:{-1,1})for(int i=0;i<3;i++){
@@ -2809,7 +2832,7 @@ bool adjust(float x,float y,bool down){
  return true;}
 void drawSettings(){
  float y=drawerY();rect(18,y,387,464,0x0a0b18,.96);rect(18,y,387,3,cyan);
- txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.33",gold);txt(374,y+33,L"X",ivory);
+ txt(34,y+35,L"F2   ГЛУБИНА",ivory,1);txt(249,y+33,classic?L"0.18":L"0.34",gold);txt(374,y+33,L"X",ivory);
  const wchar_t* labels[]={L"Перспектива",L"Угол обзора",L"Размытие",L"Дымка вдали",L"Дальний план",L"Контровой свет",L"Тень горы",L"F3   Параллакс",L"Сила движения"};
  for(int j=0;j<=8;j++){
  float cy=y+73+38*j;
@@ -2821,7 +2844,7 @@ void drawSettings(){
  }else{bool on=j==0?lens.perspective:j==6?lens.shadow:lens.parallax;
  rect(281,cy-13,101,26,on?0x164549:0x342e47);txt(308,cy+6,on?L"ВКЛ":L"ВЫКЛ",on?tint:ivory,3);}}
  rect(32,y+411,162,39,0x422d29);rect(206,y+411,181,39,0x27253c);
- txt(44,y+437,classic?L"F4   К версии 0.33":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
+ txt(44,y+437,classic?L"F4   К версии 0.34":L"F4   Сравнить 0.18",gold,3);txt(261,y+437,L"Сброс",ivory,3);
 }
 bool panel();
 void hud(){
@@ -2879,7 +2902,7 @@ void hud(){
  else if(slotsOpen)txt(50,menuTop()-18,slotsOpen==1?L"СОХРАНИТЬ   /   выбери слот":L"ЗАГРУЗИТЬ   /   выбери слот",gold,3);
  txt(50,h-112,physical?L"P   Физика суставов   /   T в игре: тест трёх падений":L"P   Простое падение   /   T в игре: тест трёх падений",gold,3);
  txt(50,h-86,L"F11   Полный экран       Q   Эффекты       M   Звук",ivory,3);
- txt(50,h-52,L"BUILD  0.33    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
+ txt(50,h-52,L"BUILD  0.34    /    OPENGL     /    "+n(fps)+L" FPS",cyan,3);
  }else{
  if(slotFlash>nowS())txt(640,200,slotNote,cyan,3);
  rect(19,18,325,98,ink,.84);txt(36,45,stage==CLUB?L"ОСМОТР":stage==BENCH?L"ТЕСТ   "+n(30-int(age))+L" с":L"DJ   /   "+n(kills)+L" KO",gold);
@@ -3143,7 +3166,7 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  SetProcessDPIAware();
  WNDCLASSW wc={};wc.hInstance=app;wc.lpfnWndProc=wnd;wc.lpszClassName=L"DiscoMortis02";wc.style=CS_OWNDC;wc.hIcon=LoadIcon(nullptr,IDI_APPLICATION);RegisterClassW(&wc);
  int w=testing?1920:min(1600,GetSystemMetrics(SM_CXSCREEN)-90),h=testing?1080:min(900,GetSystemMetrics(SM_CYSCREEN)-130);
- win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.33   /   Arms",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
+ win=CreateWindowW(wc.lpszClassName,L"DISCO MORTIS   /   0.34   /   Grain",testing?WS_POPUP:WS_OVERLAPPEDWINDOW,CW_USEDEFAULT,CW_USEDEFAULT,w,h,0,0,app,0);
  if(!win)throw string("Window unavailable");dc=GetDC(win);
  PIXELFORMATDESCRIPTOR pf={};pf.nSize=sizeof(pf);pf.nVersion=1;pf.dwFlags=PFD_SUPPORT_OPENGL|PFD_DRAW_TO_WINDOW|PFD_DOUBLEBUFFER;pf.cColorBits=32;pf.cDepthBits=24;pf.cStencilBits=8;
  int f=ChoosePixelFormat(dc,&pf);SetPixelFormat(dc,f,&pf);auto rc=wglCreateContext(dc);if(!wglMakeCurrent(dc,rc))throw string("No OpenGL context");
@@ -3264,6 +3287,11 @@ int WINAPI WinMain(HINSTANCE app,HINSTANCE,LPSTR args,int){
  camMode=3;lookYaw=aim+pi*.5f;lookPitch=-.12f;chaseDist=2.6f;
  for(int g=0;g<6;g++){gun=g;aimPitchGoal=aimPitch=0;flash=0;travel={.001f,0};render();travel={};render();snap(("gun"+to_string(g)+".bmp").c_str());}
  camMode=0;return 0;}
+ if(testing&&strstr(args,"--testmat")){
+ beginMode(CLUB);if(!materials)return 190;hero={8,-19,0};for(int i=0;i<60;i++)step(1.f/120);
+ render();hud();snap("mat_top.bmp");
+ camMode=3;lookYaw=-pi*.5f;lookPitch=-.18f;chaseDist=7.f;for(int i=0;i<10;i++)step(1.f/120);render();snap("mat_bar.bmp");
+ hero={26,0,0};lookYaw=0;for(int i=0;i<10;i++)step(1.f/120);render();snap("mat_side.bmp");camMode=0;return 0;}
  if(testing&&strstr(args,"--testsettings")){
  beginMode(RIDGE);for(int i=0;i<60;i++)step(1.f/120);pauseGame=true;focus=3;chooseMenu();if(!settingsOpen)return 140;
  focus=0;action(VK_RIGHT);if(bright<1.19f)return 141;render();hud();snap("settings.bmp");

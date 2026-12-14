@@ -31,3 +31,7 @@
 
 ## 0.27
 - drive (Калашников): FLYSOUND, AK-74 — AKSD0813 AK-74 spot A close burst 03 rounds (GDC 2020), последний выстрел очереди с хвостом, фильтр выше 7 кГц срезан.
+
+## 0.34
+- burst (взрыв): два слоя — BluezoneCorp, Detonation - Explosion — Bluezone_BC0277_explosion_urban_004_02 (GDC 2023) + Shapeforms Audio, Sci-Fi Weapons Cyberpunk Arsenal — EXPLDsgn_Explosion Rumble Distorted_07 (GDC 2023, низ до 900 Гц). Сборка — tools/mix_sounds.py.
+- ion (плазма): Async Audio, Sci-Fi Blaster — Blast Laser 4 (GDC 2020), 0,06–0,75 с.
